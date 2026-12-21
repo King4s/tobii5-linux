@@ -1,0 +1,12 @@
+[Unit]
+Description=Tobii Eye Tracker 5 User-Space Driver Daemon (tobii5d)
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/tobii5d stream --bridge 127.0.0.1:4243 --opentrack 127.0.0.1:4242 --unix-socket %t/tobii5d.sock --auto-center --reconnect
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

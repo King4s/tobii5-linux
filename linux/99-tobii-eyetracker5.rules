@@ -1,0 +1,14 @@
+# udev rules for Tobii Eye Tracker 5 / IS5 EyeChip USB devices (VID 0x2104)
+# Install to /etc/udev/rules.d/99-tobii-eyetracker5.rules and run:
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+
+ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="2104", ATTR{idProduct}=="0313", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="2104", ATTR{idProduct}=="0102", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="2104", ATTR{idProduct}=="0127", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="2104", ATTR{idProduct}=="0307", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="2104", ATTR{idProduct}=="0308", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="2104", ATTR{idProduct}=="0309", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="2104", ATTR{idProduct}=="0311", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="2104", ATTR{idProduct}=="0312", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="2104", ATTR{idProduct}=="0314", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+ACTION=="add|change", SUBSYSTEM=="usb", ATTR{idVendor}=="2104", ATTR{idProduct}=="0318", MODE="0660", GROUP="plugdev", TAG+="uaccess"

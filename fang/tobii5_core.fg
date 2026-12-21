@@ -1,0 +1,138 @@
+// Formally verified protocol & 6DoF filtering kernels for tobii5-linux.
+// Verified, tested, certified (SHA-256), and exported to Rust via `fang mcp`.
+
+#[total]
+pub fn scp_chunk_len(remaining: usize) -> usize
+    requires { remaining > 0 }
+    ensures { result > 0 && result <= remaining && result <= 4087 }
+{
+    let n: usize = if remaining > 4087 { 4087 } else { remaining };
+    if n > 1 && ((n % 512) == 0 || ((n + 8) % 512) == 0) {
+        n - 1
+    } else {
+        n
+    }
+}
+
+#[total]
+pub fn ttp_payload_len(body_len: usize) -> usize
+    requires { body_len <= 16777213 }
+    ensures { (body_len == 0 && result == 0) || (body_len > 0 && result == body_len + 2) }
+{
+    if body_len == 0 {
+        0
+    } else {
+        body_len + 2
+    }
+}
+
+#[total]
+pub fn q16_to_f64(raw: i64) -> f64 {
+    (raw as f64) / 65536.0
+}
+
+#[total]
+pub fn q22_42_to_f64(raw: i64) -> f64 {
+    (raw as f64) / 4398046511104.0
+}
+
+#[total]
+pub fn clamp_f64(x: f64, lo: f64, hi: f64) -> f64
+    requires { lo <= hi }
+    ensures { lo <= result && result <= hi }
+{
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+#[total]
+pub fn deadzone_scale(v: f64, dz: f64, gain: f64) -> f64
+    requires { dz >= 0.0 && dz < 1.0 }
+{
+    let mag = if v < 0.0 { 0.0 - v } else { v };
+    if mag <= dz {
+        0.0
+    } else {
+        let sign = if v < 0.0 { -1.0 } else { 1.0 };
+        sign * ((mag - dz) / (1.0 - dz)) * gain
+    }
+}
+
+#[total]
+pub fn one_euro_alpha(cutoff_hz: f64, dt_sec: f64) -> f64
+    requires { cutoff_hz > 0.0 && dt_sec > 0.0 }
+{
+    let w = 6.283185307179586 * cutoff_hz * dt_sec;
+    let denom = 1.0 + w;
+    if denom > 0.0 {
+        w / denom
+    } else {
+        1.0
+    }
+}
+
+#[total]
+pub fn one_euro_step(prev: f64, raw: f64, alpha: f64) -> f64
+    requires { alpha >= 0.0 && alpha <= 1.0 }
+{
+    alpha * raw + (1.0 - alpha) * prev
+}
+
+#[total]
+pub fn blend_axes(head_val: f64, gaze_val: f64, head_weight: f64, gaze_weight: f64) -> f64
+    requires { head_weight >= 0.0 && gaze_weight >= 0.0 && (head_weight + gaze_weight) > 0.0 }
+{
+    ((head_val * head_weight) + (gaze_val * gaze_weight)) / (head_weight + gaze_weight)
+}
+
+#[total]
+pub fn eye_midpoint_cm(a_mm: f64, b_mm: f64) -> f64 {
+    ((a_mm + b_mm) * 0.5) * 0.1
+}
+
+#[total]
+pub fn apply_center_offset(val: f64, center: f64) -> f64 {
+    val - center
+}
+
+#[total]
+pub fn ring_next_4(idx: usize) -> usize
+    requires { idx < 4 }
+    ensures { result < 4 }
+{
+    if idx + 1 == 4 { 0 } else { idx + 1 }
+}
+
+#[test]
+fn test_scp_chunk_len_bounds() {
+    let c1 = scp_chunk_len(1);
+    let c504 = scp_chunk_len(504);
+    let c512 = scp_chunk_len(512);
+    let c9000 = scp_chunk_len(9000);
+    assert { c1 > 0 && c1 <= 1 };
+    assert { c504 > 0 && c504 <= 504 };
+    assert { c512 > 0 && c512 <= 512 };
+    assert { c9000 > 0 && c9000 <= 4087 };
+}
+
+#[test]
+fn test_ttp_payload_len_cases() {
+    let p0 = ttp_payload_len(0);
+    let p1 = ttp_payload_len(1);
+    let p41 = ttp_payload_len(41);
+    assert { p0 == 0 && p1 == 3 && p41 == 43 };
+}
+
+#[test]
+fn test_ring_next_4_bounds() {
+    let r0 = ring_next_4(0);
+    let r1 = ring_next_4(1);
+    let r2 = ring_next_4(2);
+    let r3 = ring_next_4(3);
+    assert { r0 < 4 && r1 < 4 && r2 < 4 && r3 < 4 };
+}

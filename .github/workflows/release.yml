@@ -1,0 +1,92 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build tobii5d daemon
+        run: cargo build --release -p tobii5-linux
+      - name: Build liblinuxtrack.so.0
+        env:
+          RUSTFLAGS: -C link-arg=-Wl,-soname,liblinuxtrack.so.0
+        run: cargo build --release -p linuxtrack-tobii5
+      - name: Verify liblinuxtrack.so.0 SONAME
+        run: readelf -d target/release/liblinuxtrack_tobii5.so | grep -q 'SONAME.*\[liblinuxtrack.so.0\]'
+      - name: Stage Linux assets
+        run: |
+          mkdir -p release-assets
+          cp target/release/tobii5d release-assets/tobii5d
+          cp target/release/liblinuxtrack_tobii5.so release-assets/liblinuxtrack.so.0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-assets
+          path: release-assets/*
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build tobii_gameintegration_x64.dll
+        run: cargo build --release -p tobii_gameintegration_x64
+      - name: Stage Windows/Proton assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item -Force target/release/tobii_gameintegration_x64.dll release-assets/tobii_gameintegration_x64.dll
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win64-assets
+          path: release-assets/*
+
+  publish-release:
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum tobii5d liblinuxtrack.so.0 tobii_gameintegration_x64.dll > SHA256SUMS.txt
+      - name: Write release notes
+        run: |
+          cat <<'EOF' > release-notes.md
+          ## tobii5-linux ${{ github.ref_name }}
+
+          Open-source pure-Rust user-space USB driver for the **Tobii Eye Tracker 5** (`VID 0x2104`, `PID 0x0313`) on Linux, organized in two parts:
+
+          ### Part 1 — General Tobii Eye Tracker 5 Driver on Linux
+          - **`tobii5d`** — pure-Rust user-space daemon (`nusb`, no `libusb`) supporting NDJSON (`--json`), UNIX domain socket (`--unix-socket`), OpenTrack UDP (`127.0.0.1:4242`), and the shared 96-byte `TB5B` UDP bridge (`127.0.0.1:4243`).
+
+          ### Part 2 — Euro Truck Simulator 2 (ETS2) & American Truck Simulator (ATS) Support
+          - **`liblinuxtrack.so.0`** — drop-in shim for native Linux ETS2 / ATS (`uset g_trackir "1"`) and other LinuxTrack-compatible games (no OpenTrack needed).
+          - **`tobii_gameintegration_x64.dll`** — drop-in shim for Steam Proton / Windows ETS2 / ATS enabling the built-in **Tobii Eye Tracking** settings menu over `127.0.0.1:4243`.
+
+          See [`README.md`](https://github.com/King4s/tobii5-linux#readme) and [`docs/ETS2_ATS.md`](https://github.com/King4s/tobii5-linux/blob/main/docs/ETS2_ATS.md) for installation instructions.
+
+          Verify downloads with `sha256sum -c SHA256SUMS.txt`.
+          EOF
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            release-assets/tobii5d \
+            release-assets/liblinuxtrack.so.0 \
+            release-assets/tobii_gameintegration_x64.dll \
+            release-assets/SHA256SUMS.txt \
+            --title "tobii5-linux $GITHUB_REF_NAME" \
+            --notes-file release-notes.md

@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Run workspace tests
+        run: cargo test --workspace
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Build tobii5d daemon
+        run: cargo build --release -p tobii5-linux
+      - name: Build liblinuxtrack.so.0
+        env:
+          RUSTFLAGS: -C link-arg=-Wl,-soname,liblinuxtrack.so.0
+        run: cargo build --release -p linuxtrack-tobii5
+      - name: Verify liblinuxtrack.so.0 SONAME
+        run: readelf -d target/release/liblinuxtrack_tobii5.so | grep -q 'SONAME.*\[liblinuxtrack.so.0\]'
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Run workspace tests
+        run: cargo test --workspace
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Build tobii_gameintegration_x64.dll
+        run: cargo build --release -p tobii_gameintegration_x64
