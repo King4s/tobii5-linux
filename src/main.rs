@@ -1,7 +1,10 @@
 //! `tobii5d` CLI and user-space driver daemon for Tobii Eye Tracker 5 on Linux.
 
+mod cli_calibrate;
+
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
+use cli_calibrate::{cmd_calibrate, cmd_display, cmd_profile, CalibrateArgs, DisplayAction, ProfileAction};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,8 +45,24 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Read or write physical display area geometry (mm) on the tracker.
+    Display {
+        #[command(subcommand)]
+        action: DisplayAction,
+    },
+    /// Run eye calibration on the tracker (interactive CLI or --json-rpc for GUI wizard).
+    Calibrate(CalibrateArgs),
+    /// Manage saved calibration profile blobs on disk (~/.config/tobii5/profiles).
+    Profile {
+        #[command(subcommand)]
+        action: ProfileAction,
+    },
     /// Stream gaze/head-pose telemetry to stdout, Unix socket, and/or OpenTrack UDP.
     Stream {
+        /// Optional saved calibration profile name to apply upon connecting.
+        #[arg(long)]
+        profile: Option<String>,
+
         /// Comma-separated TTP stream IDs (hex 0x500 or decimal 1280).
         #[arg(long, default_value = "0x0500,0x0504,0x1770")]
         streams: String,
@@ -148,7 +167,11 @@ fn main() -> Result<()> {
     match cli.cmd {
         Command::Probe { json } => cmd_probe(json),
         Command::Info { json } => cmd_info(cli.pid, cli.serial.as_deref(), json),
+        Command::Display { action } => cmd_display(cli.pid, cli.serial.as_deref(), action),
+        Command::Calibrate(args) => cmd_calibrate(cli.pid, cli.serial.as_deref(), args),
+        Command::Profile { action } => cmd_profile(cli.pid, cli.serial.as_deref(), action),
         Command::Stream {
+            profile,
             streams,
             freq,
             opentrack,
@@ -168,6 +191,7 @@ fn main() -> Result<()> {
         } => cmd_stream(StreamConfig {
             pid: cli.pid,
             serial: cli.serial,
+            profile,
             stream_ids: parse_stream_list(&streams),
             freq,
             opentrack,
@@ -282,6 +306,7 @@ fn cmd_info(pid: Option<u16>, serial: Option<&str>, json: bool) -> Result<()> {
 struct StreamConfig {
     pid: Option<u16>,
     serial: Option<String>,
+    profile: Option<String>,
     stream_ids: Vec<u32>,
     freq: Option<f32>,
     opentrack: Option<SocketAddr>,
@@ -366,6 +391,14 @@ fn cmd_stream(cfg: StreamConfig) -> Result<()> {
             Err(e) => return Err(e.into()),
         };
 
+        if let Some(profile_name) = &cfg.profile {
+            let blob = tobii5_linux::calibration::load_profile_blob(profile_name)
+                .with_context(|| format!("failed to load calibration profile '{profile_name}'"))?;
+            client
+                .calibration_apply(&blob)
+                .with_context(|| format!("failed to apply calibration profile '{profile_name}'"))?;
+            tracing::info!("Applied calibration profile '{profile_name}' ({} bytes)", blob.len());
+        }
         if let Some(hz) = cfg.freq {
             match client.set_output_frequency(hz) {
                 Ok(()) => tracing::info!("Set global output frequency to {hz:.1} Hz"),

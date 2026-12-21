@@ -3,6 +3,7 @@
 
 pub mod auth;
 pub mod bridge_proto;
+pub mod calibration;
 pub mod commands;
 pub mod outputs;
 pub mod streams;

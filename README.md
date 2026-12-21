@@ -70,7 +70,42 @@ tobii5d stream --json
 tobii5d stream --unix-socket "$XDG_RUNTIME_DIR/tobii5d.sock"
 ```
 
-### 3. Optional `systemd` User Service
+### 3. Display Setup & Eye Calibration (No Windows Required)
+
+`tobii5d` implements the full IS5 display-geometry and eye-calibration protocol reverse-engineered from `platform_runtime_IS5LEYETRACKER5_service.exe` and `Tobii.Configuration.exe` (moving-lines marker spacing: `252.0 mm`, default tilt: `20°`).
+
+**Fullscreen GUI wizard** (uses Python 3 stdlib + `tkinter`, zero pip dependencies):
+
+```bash
+# 4-step wizard: Eye Positioning → Moving Lines Display Setup → Calibration → Live Verification
+python3 tools/tobii5-calibrate.py
+
+# Jump directly to a single step
+python3 tools/tobii5-calibrate.py --mode display
+python3 tools/tobii5-calibrate.py --mode calibrate --points 7 --profile default
+python3 tools/tobii5-calibrate.py --mode verify
+```
+
+**Headless CLI equivalents:**
+
+```bash
+# Back up your existing Windows calibration first (optional)
+tobii5d profile save windows-backup
+
+# Read or set physical display geometry (mm)
+tobii5d display get
+tobii5d display set --width-mm 597 --height-mm 336 --offset-x-mm 0 --bottom-mm 15 --tilt-deg 20
+
+# Run CLI calibration and save profile to ~/.config/tobii5/profiles/default.bin
+tobii5d calibrate --points 7 --save default
+
+# Manage and apply saved profiles
+tobii5d profile list
+tobii5d profile apply default
+tobii5d stream --profile default --bridge 127.0.0.1:4243 --auto-center --reconnect
+```
+
+### 4. Optional `systemd` User Service
 
 The provided unit ([linux/tobii5d.service](linux/tobii5d.service)) starts `tobii5d` with `--bridge 127.0.0.1:4243`, `--opentrack 127.0.0.1:4242`, `--unix-socket %t/tobii5d.sock`, `--auto-center`, and `--reconnect`:
 
@@ -80,7 +115,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now tobii5d.service
 ```
 
-### 4. Verify the Formal Proof Certificate
+### 5. Verify the Formal Proof Certificate
 
 ```bash
 fang cert --verify fang/tobii5_core.cert.json
@@ -149,7 +184,9 @@ Select **UDP over network (port 4242)** as Input in OpenTrack.
 
 | Path | Description |
 | --- | --- |
-| `src/` | **Part 1:** `tobii5d` daemon (`probe`, `info`, `stream`), USB/SCP/TTP/auth, stream parser, outputs, and `TB5B` bridge protocol |
+| `src/` | **Part 1:** `tobii5d` daemon (`probe`, `info`, `display`, `calibrate`, `profile`, `stream`), USB/SCP/TTP/auth, stream parser, outputs, and `TB5B` bridge protocol |
+| `src/calibration.rs`, `src/cli_calibrate.rs` | **Part 1:** Display setup (`1440`/`1480`), eye calibration (`1010`–`1120`), profile storage (`~/.config/tobii5/profiles/`), and `--json-rpc` bridge |
+| `tools/tobii5-calibrate.py` | **Part 1:** Fullscreen Linux GUI wizard (eye positioning, moving lines display setup, calibration, gaze verification; stdlib + `tkinter`) |
 | `src/verified.rs` | Fang-verified (`fang/tobii5_core.fg`, `33/33` VCs proved) pure-Rust kernels for chunking, TTP length, fixed-point conversion, deadzone, blending, One-Euro filter, centering, and ring indexing |
 | `crates/linuxtrack-tobii5/` | **Part 2:** zero-dependency drop-in `liblinuxtrack.so.0` C-ABI shim for native Linux ETS2/ATS & LinuxTrack games |
 | `crates/tgi-tobii5/` | **Part 2:** zero-dependency drop-in `tobii_gameintegration_x64.dll` shim with MSVC x64 C++ vtables for Proton/Windows ETS2/ATS |

@@ -145,13 +145,26 @@ Note: `type = 0x14` (string) and `type = 0x15` (blob) place an inner `u32 BE` by
 | `unlock_ppu` | `1600` (`0x0640`) | *(none)* | `u32` state, `u32` realm, `u32` status |
 | `open_realm_salt` (challenge) | `1900` (`0x076C`) | `0x02` realm, `0x17` flags | `u32`, `u32`, `blob` salt |
 | `open_realm_salt` (verify) | `1910` (`0x0776`) | `0x02`, `0x02`, `0x15` 16B HMAC-MD5 | status |
+| `calibration_start` | `1010` (`0x03F2`) | *(none)* | status (`FUN_1402c5120`) |
+| `calibration_start_per_eye` | `1011` (`0x03F3`) | `0x02` eye_mask (`1`/`2`/`3`) | status (`FUN_1402c5140`) |
+| `calibration_stop` | `1020` (`0x03FC`) | *(none)* | status (`FUN_1402c5200`) |
+| `calibration_collect_data_2d` | `1030` (`0x0406`) | `0x04` x, `0x04` y, `0x02` `3` | status (`FUN_1402c4a20`) |
+| `calibration_add_point_per_eye` | `1032` (`0x0408`) | `0x04` x, `0x04` y, `0x02` eye_mask | `u32` eyes_mask (`FUN_1402c4c70`) |
+| `calibration_clear` | `1060` (`0x0424`) | *(none)* | status (`FUN_1402c4dc0`) |
+| `calibration_compute_and_apply` | `1070` (`0x042E`) | *(none)* | status (`FUN_1402c4d80`) |
+| `calibration_compute_and_apply_per_eye` | `1071` (`0x042F`) | *(none)* | `u32` eyes_mask (`FUN_1402c4da0`) |
+| `calibration_discard_data_2d` | `1080` (`0x0438`) | `0x04` x, `0x04` y, `0x02` `3` | status (`FUN_1402c4e00`) |
+| `calibration_retrieve` | `1100` (`0x044C`) | *(none)* | `0x15` blob (`FUN_1402c4de0`) |
+| `calibration_apply` | `1110` (`0x0456`) | `0x15` blob | status (`FUN_1402c5050`) |
+| `get_calibration_stimulus_pts` | `1120` (`0x0460`) | *(none)* | stimulus point list (`FUN_1402c5bb0`) |
 | `enumerate_stream_types` | `1200` (`0x04B0`) | *(none)* | stream type descriptors (`0x0E`) |
 | `stream_subscribe` | `1220` (`0x04C4`) | `0x02` stream_id, `0x17` cols | status |
 | `stream_unsubscribe` | `1230` (`0x04CE`) | `0x02` stream_id | status |
 | `get_track_box` | `1400` (`0x0578`) | *(none)* | 8 × `vec3` (`0x31F41`) corners |
 | `get_device_info` | `1420` (`0x058C`) | *(none)* | 4 × `string` (`serial`, `model`, `generation`, `fw_version`) |
 | `get_display_area` | `1430` (`0x0596`) | *(none)* | 3 × `vec3` (`top_left`, `top_right`, `bottom_left` in mm) |
-| `get_geometry_mounting` | `1480` (`0x05C8`) | *(none)* | 2 × `vec3` |
+| `set_display_area` | `1440` (`0x05A0`) | 3 × `vec3` (`0x31F41`), `tag 0x10100`, `0x02 0x3039` | status (`FUN_1402c6f40`) |
+| `get_geometry_mounting` | `1480` (`0x05C8`) | *(none)* | 2 × `vec3` (`lower`, `upper` mm) |
 | `get_enabled_eye` | `1460` (`0x05B4`) | *(none)* | `u32` eye mask |
 | `set_frequencies_output` | `1620` (`0x0654`) | `0x03` fixed32 Hz | status |
 | `get_output_frequency` | `1610` (`0x064A`) | *(none)* | `f32` Hz |
@@ -209,3 +222,30 @@ The payload starts with `[0x05, len=4, ((col_count + 1) << 16) | 0x0100]` (`FUN_
     - `37`/`38` & `39`/`40` (`Vec3` + `u32` validity): left/right **TrackBox-normalized `[0..1]`** eye positions (NOT head position/Euler rotation!)
   - `opcode 1620` (`set_output_frequency`) returned status `0x20000500` for `133.0 Hz` on FW `02a1a6a977`; default on-chip `0x0500` stream runs at **~33.1 Hz**.
   - `tobii5d` derives 6DoF OpenTrack output from `HeadPose` (`0x0505`/`0x0509`) when present, otherwise computes true 3D `(x, y, z)` (cm), `roll`, and `yaw` directly from `left_eye_origin`/`right_eye_origin` (`col 2`/`8` UCS mm) blended with deadzone-scaled gaze (`col 32`/`28`) and smoothed via a Fang-verified One-Euro filter.
+
+---
+
+## 9. Display Setup & Eye Calibration ("Eye Sync") Protocol
+
+Reverse-engineered via REA from `platform_runtime_IS5LEYETRACKER5_service.exe` (`FUN_1402b42c0`..`FUN_1402c6f40`) and `Tobii.Configuration.exe` (`EyeTrackerStaticSpecificationsProvider`, `MovingLinesScreenPlaneSetup`):
+
+### Physical Geometry Constants (`Tobii.Configuration.exe`)
+- **`IS5_Large_Eyetracker_5` 2-guide marker spacing:** `252.0 mm` (`NumberOfGuides = 2`).
+- **Default mounting tilt:** `20.0°` relative to display plane.
+- **Physical mounting offset vectors:** `(0, 0, -14.73)` mm (lower) and `(0, -13.42, 2.0)` mm (upper).
+- **Moving-lines geometry formula** for normalized alignment lines `(left_norm, right_norm)`:
+  - `width_mm = 252.0 / (right_norm - left_norm)`
+  - `height_mm = width_mm * (aspect_h / aspect_w)`
+  - `offset_x_mm = ((left_norm + right_norm) * 0.5 - 0.5) * width_mm`
+- **`set_display_area` (`opcode 1440` / `0x05A0`, `FUN_1402c6f40`):** encodes `top_left`, `top_right`, `bottom_left` as `TAG_VEC3_F64` (`0x00031F41`) + 3 × `fixed64` (`Q22.42`, mm), followed by `tag 0x00010100` + `u32 0x00003039`.
+
+### Calibration Sequence
+1. **`calibration_start`** (`1010` / `0x03F2`, empty payload) — or **`calibration_start_per_eye`** (`1011` / `0x03F3`, `[u32 eye_mask]`).
+2. **`calibration_clear`** (`1060` / `0x0424`, empty payload) to reset any previous buffered samples.
+3. For each normalized stimulus point `(x, y)` in `[0.0, 1.0]`:
+   - **`calibration_collect_data_2d`** (`1030` / `0x0406`, `[fixed64 x, fixed64 y, u32 3]`, 15s timeout), or
+   - **`calibration_add_point_per_eye`** (`1032` / `0x0408`, `[fixed64 x, fixed64 y, u32 eye_mask]`, returns `[u32 calibrated_eyes_mask]`, 10s timeout).
+   - Optionally remove a point via **`calibration_discard_data_2d`** (`1080` / `0x0438`, `[fixed64 x, fixed64 y, u32 3]`).
+4. **`calibration_compute_and_apply`** (`1070` / `0x042E`, empty payload, 30s timeout) — or **`calibration_compute_and_apply_per_eye`** (`1071` / `0x042F`, returns `[u32 calibrated_eyes_mask]`).
+5. **`calibration_stop`** (`1020` / `0x03FC`, empty payload) — always sent on exit/error so the device does not remain locked in `PLATMOD_ERROR_CALIBRATION_IN_PROGRESS`.
+6. Optional persistence: **`calibration_retrieve`** (`1100` / `0x044C`) returns a raw `0x15` blob that can be saved to disk and restored later via **`calibration_apply`** (`1110` / `0x0456`, `[blob]`).
