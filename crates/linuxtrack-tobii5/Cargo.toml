@@ -1,6 +1,6 @@
 [package]
 name = "linuxtrack-tobii5"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Drop-in liblinuxtrack.so.0 shim for native Linux ETS2/ATS and LinuxTrack games backed by tobii5d"

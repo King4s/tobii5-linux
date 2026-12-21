@@ -27,6 +27,9 @@ Prebuilt release artifacts are published on GitHub Releases:
 
 Each release includes:
 - `tobii5d` — Linux x86_64 user-space driver daemon (**Part 1**)
+- `tobii5-calibrate.py` — fullscreen Linux GUI display setup & eye calibration wizard (**Part 1**)
+- `99-tobii-eyetracker5.rules` — udev rules for non-root USB access (**Part 1**)
+- `tobii5d.service` — `systemd` user service unit (**Part 1**)
 - `liblinuxtrack.so.0` — Native Linux ETS2/ATS & LinuxTrack shim (**Part 2**)
 - `tobii_gameintegration_x64.dll` — Steam Proton / Windows ETS2/ATS Tobii Game Integration shim (**Part 2**)
 - `SHA256SUMS.txt` — checksums for verifying downloaded files (`sha256sum -c SHA256SUMS.txt`)
