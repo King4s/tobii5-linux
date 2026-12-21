@@ -84,6 +84,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
             release-assets/tobii5d \
             release-assets/liblinuxtrack.so.0 \
             release-assets/tobii_gameintegration_x64.dll \
