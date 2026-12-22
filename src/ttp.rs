@@ -158,7 +158,7 @@ impl TtpReassembler {
         let header = TtpHeader::parse(&self.buf)?;
         let plen = header.payload_len as usize;
         // Sanity check to prevent runaway allocation on corrupt input
-        if plen > 16 * 1024 * 1024 {
+        if !verified::ttp_payload_len_valid(header.payload_len) && plen > 16 * 1024 * 1024 {
             self.buf.clear();
             return Err(DriverError::Protocol(format!(
                 "unreasonable TTP payload_len {plen}"
@@ -171,18 +171,17 @@ impl TtpReassembler {
 
         let body = if plen == 0 {
             Vec::new()
-        } else if plen < TTP_PREFIX_LEN {
+        } else if !verified::ttp_payload_len_valid(header.payload_len) {
             self.buf.drain(..total);
             return Err(DriverError::Protocol(format!(
                 "invalid non-zero payload_len {plen} (< 2)"
             )));
         } else {
-            let prefix = &self.buf[TTP_HEADER_LEN..TTP_HEADER_LEN + TTP_PREFIX_LEN];
-            if prefix != [0x00, 0x00] {
+            if !verified::ttp_prefix_is_zero(&self.buf) {
                 tracing::debug!(
                     "non-zero TTP prefix {:02x}{:02x} for opcode {}",
-                    prefix[0],
-                    prefix[1],
+                    self.buf[TTP_HEADER_LEN],
+                    self.buf[TTP_HEADER_LEN + 1],
                     header.opcode
                 );
             }
@@ -518,9 +517,12 @@ mod tests {
         let mut enc = TlvEncoder::new();
         enc.push_u32(100);
         let wire1 = TtpPacket::encode(MessageType::Request, 1, 0, 1000, &enc.into_bytes());
+        assert!(verified::ttp_header_valid(&wire1));
+        assert!(verified::ttp_prefix_is_zero(&wire1));
         assert_eq!(&wire1[24..26], &[0x00, 0x00]);
         assert_eq!(wire1[26], 0x02);
         let wire2 = TtpPacket::encode(MessageType::Response, 2, 0, 1600, &[]);
+        assert!(verified::ttp_header_valid(&wire2));
 
         let mut combined = Vec::new();
         combined.extend_from_slice(&wire1);

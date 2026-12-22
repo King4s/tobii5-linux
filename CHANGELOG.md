@@ -2,6 +2,17 @@
 
 All notable changes to `tobii5-linux` are documented in this file.
 
+## v0.3.1 — 2026-12-22
+
+### Changed
+- **Upgraded to `fang 2026.12.22+1244` (`107/107` VCs proved, `10/10` Fang tests):**
+  - Added 7 formally verified `&[u8]` byte-slice protocol & input validator kernels to `fang/tobii5_core.fg`: `tb5b_header_valid`, `ttp_payload_len_valid`, `ttp_msg_type_valid`, `ttp_header_valid`, `ttp_prefix_is_zero`, `is_profile_name_byte`, and `profile_name_bytes_valid`.
+  - Wired verified byte-slice validators into `src/bridge_proto.rs`, `crates/linuxtrack-tobii5/src/lib.rs`, `crates/tgi-tobii5/src/state.rs`, `src/ttp.rs`, and `src/calibration.rs` (including `tb5b_field_offset` in `BridgeFrame::from_bytes`).
+  - Upgraded all 7 existing Fang `#[test]` functions from weak range checks to exact runtime `assert_eq!` / `assert!` assertions and added 3 new test suites covering the byte-slice validators.
+  - Regenerated `crates/tobii5-verified/src/tobii5_core.rs` and tightened `crates/tobii5-verified/src/lib.rs` to `#[allow(clippy::all)]` (clean under `rustc -D warnings` for both `--crate-type=lib` and `--test`).
+  - Relaxed `guide_display_width_mm`'s precondition to `(right_norm - left_norm) > 0.0` (matching its div-by-zero guard; `0.01..=1.0` span validation stays in `guide_span_valid`).
+  - Refreshed the portable SHA-256 proof certificate (`fang/tobii5_core.cert.json`).
+
 ## v0.3.0 — 2026-12-22
 
 ### Added

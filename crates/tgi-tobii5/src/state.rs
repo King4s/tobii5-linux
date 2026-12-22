@@ -8,8 +8,6 @@ use std::net::UdpSocket;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const BRIDGE_MAGIC: &[u8; 4] = b"TB5B";
-const BRIDGE_FRAME_LEN: usize = 96;
 const DEFAULT_BRIDGE_ADDR: &str = "127.0.0.1:4243";
 const CONNECTED_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -201,7 +199,7 @@ impl TgiState {
         };
         let mut buf = [0u8; 256];
         while let Ok((len, _)) = sock.recv_from(&mut buf) {
-            if len < BRIDGE_FRAME_LEN || &buf[0..4] != BRIDGE_MAGIC {
+            if !tobii5_verified::tb5b_header_valid(&buf[..len]) {
                 continue;
             }
             let flags = u32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]);

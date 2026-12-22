@@ -82,11 +82,11 @@ impl BridgeFrame {
 
     /// Deserialize from a 96-byte little-endian buffer.
     pub fn from_bytes(buf: &[u8]) -> Option<Self> {
-        if buf.len() < BRIDGE_FRAME_LEN || &buf[0..4] != BRIDGE_MAGIC {
+        if !crate::verified::tb5b_header_valid(buf) {
             return None;
         }
         let f = |i: usize| -> f32 {
-            let off = 16 + i * 4;
+            let off = crate::verified::tb5b_field_offset(i);
             f32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]])
         };
         Some(Self {

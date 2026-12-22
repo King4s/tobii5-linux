@@ -360,10 +360,7 @@ pub fn sanitize_profile_name(name: &str) -> Result<String> {
             "profile name must be 1..=64 characters".into(),
         ));
     }
-    if !trimmed
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
+    if !crate::verified::profile_name_bytes_valid(trimmed.as_bytes()) {
         return Err(DriverError::Protocol(format!(
             "invalid profile name '{trimmed}': only ASCII letters, digits, '-' and '_' are allowed"
         )));

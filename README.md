@@ -7,7 +7,7 @@ This project is organized into **two parts**:
 1. **Part 1 — General Tobii Eye Tracker 5 Support on Linux (`tobii5d`)**
    - Pure-Rust user-space USB driver using [`nusb`](https://crates.io/crates/nusb) (no `libusb` C dependency; talks directly to Linux `usbdevfs`).
    - udev rules, optional `systemd` user service, and complete protocol documentation ([docs/PROTOCOL.md](docs/PROTOCOL.md)).
-   - Formally verified core math and state kernels in [fang/tobii5_core.fg](fang/tobii5_core.fg) (`54/54` VCs proved, SHA-256 certificate in [fang/tobii5_core.cert.json](fang/tobii5_core.cert.json)), shared across `tobii5d` and both shims via `crates/tobii5-verified`.
+   - Formally verified core math, state, and byte-slice protocol/input validator kernels in [fang/tobii5_core.fg](fang/tobii5_core.fg) (`107/107` VCs proved, `10/10` runtime Fang tests, SHA-256 certificate in [fang/tobii5_core.cert.json](fang/tobii5_core.cert.json)), shared across `tobii5d` and both shims via `crates/tobii5-verified`.
    - General-purpose outputs for **any Linux app or game**: NDJSON stdout (`--json`), UNIX domain socket (`--unix-socket`), OpenTrack UDP (`127.0.0.1:4242`), and the open **96-byte little-endian `TB5B` UDP bridge** (`127.0.0.1:4243`).
 
 2. **Part 2 — Euro Truck Simulator 2 (ETS2) & American Truck Simulator (ATS) Support**
@@ -235,7 +235,7 @@ Select **UDP over network (port 4242)** as Input in OpenTrack.
 | `src/` | **Part 1:** `tobii5d` daemon (`probe`, `info`, `display`, `calibrate`, `profile`, `stream`), USB/SCP/TTP/auth, stream parser, outputs, and `TB5B` bridge protocol |
 | `src/calibration.rs`, `src/cli_calibrate.rs` | **Part 1:** Display setup (`1440`/`1480`), eye calibration (`1010`–`1120`), profile storage (`~/.config/tobii5/profiles/`), and `--json-rpc` bridge |
 | `tools/tobii5-calibrate.py` | **Part 1:** Fullscreen Linux GUI wizard (eye positioning, moving lines display setup, calibration, gaze verification; stdlib + `tkinter`) |
-| `crates/tobii5-verified/` | Shared zero-dependency Fang-verified (`fang/tobii5_core.fg`, `54/54` VCs proved) kernels for chunking, TTP length, fixed-point conversion, deadzone, blending, One-Euro filter, centering, ring indexing, display/guide geometry, `TB5B` offsets, gaze normalization, axis sign, Presence keep-awake, and TGI Extended View blending/smoothing |
+| `crates/tobii5-verified/` | Shared zero-dependency Fang-verified (`fang/tobii5_core.fg`, `107/107` VCs proved) kernels for chunking, TTP header/prefix/length validation, `TB5B` header/offset validation, profile-name ASCII allowlist validation, fixed-point conversion, deadzone, blending, One-Euro filter, centering, ring indexing, display/guide geometry, gaze normalization, axis sign, Presence keep-awake, and TGI Extended View blending/smoothing |
 | `src/power.rs`, `src/config.rs` | **Part 1:** Hardware power/pause/low-blink opcodes, `KeepAwakeController`, zero-dep `config.toml`, and `tobii5d ctl` UDP server/client |
 | `tools/tobii5-win-awake.py` | **Part 1:** Standalone Windows Presence Screen Keep-Awake & pause utility via `tobii_stream_engine.dll` |
 | `linux/install.sh` | **Part 1 + 2:** 1-command Linux installer with `SHA256SUMS.txt` verification and Steam/Flatpak Proton ETS2/ATS auto-detection |

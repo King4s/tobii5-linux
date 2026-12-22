@@ -8,7 +8,9 @@ use std::net::UdpSocket;
 use std::sync::Mutex;
 use std::time::Instant;
 
+#[cfg(test)]
 const BRIDGE_MAGIC: &[u8; 4] = b"TB5B";
+#[cfg(test)]
 const BRIDGE_FRAME_LEN: usize = 96;
 const DEFAULT_BRIDGE_ADDR: &str = "127.0.0.1:4243";
 
@@ -97,7 +99,7 @@ static STATE: Mutex<BridgeState> = Mutex::new(BridgeState {
 });
 
 fn parse_tb5b_ext_pose(buf: &[u8]) -> Option<PoseValues> {
-    if buf.len() < BRIDGE_FRAME_LEN || &buf[0..4] != BRIDGE_MAGIC {
+    if !tobii5_verified::tb5b_header_valid(buf) {
         return None;
     }
     let f = |i: usize| -> f32 {
