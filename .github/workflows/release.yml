@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build-linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -29,6 +29,8 @@ jobs:
           cp target/release/liblinuxtrack_tobii5.so release-assets/liblinuxtrack.so.0
           cp tools/tobii5-calibrate.py release-assets/tobii5-calibrate.py
           chmod +x release-assets/tobii5-calibrate.py
+          cp linux/install.sh release-assets/install.sh
+          chmod +x release-assets/install.sh
           cp linux/99-tobii-eyetracker5.rules release-assets/99-tobii-eyetracker5.rules
           cp linux/tobii5d.service release-assets/tobii5d.service
       - uses: actions/upload-artifact@v4
@@ -41,13 +43,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Build tobii5d.exe
+        run: cargo build --release -p tobii5-linux
       - name: Build tobii_gameintegration_x64.dll
         run: cargo build --release -p tobii_gameintegration_x64
       - name: Stage Windows/Proton assets
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item -Force target/release/tobii5d.exe release-assets/tobii5d.exe
           Copy-Item -Force target/release/tobii_gameintegration_x64.dll release-assets/tobii_gameintegration_x64.dll
+          Copy-Item -Force tools/tobii5-win-awake.py release-assets/tobii5-win-awake.py
       - uses: actions/upload-artifact@v4
         with:
           name: win64-assets
@@ -64,25 +70,41 @@ jobs:
       - name: Generate SHA256SUMS.txt
         run: |
           cd release-assets
-          sha256sum tobii5d tobii5-calibrate.py 99-tobii-eyetracker5.rules tobii5d.service liblinuxtrack.so.0 tobii_gameintegration_x64.dll > SHA256SUMS.txt
+          sha256sum \
+            tobii5d \
+            tobii5d.exe \
+            tobii5-calibrate.py \
+            tobii5-win-awake.py \
+            install.sh \
+            99-tobii-eyetracker5.rules \
+            tobii5d.service \
+            liblinuxtrack.so.0 \
+            tobii_gameintegration_x64.dll \
+            > SHA256SUMS.txt
       - name: Write release notes
         run: |
           cat <<'EOF' > release-notes.md
           ## tobii5-linux ${{ github.ref_name }}
 
-          Open-source pure-Rust user-space USB driver for the **Tobii Eye Tracker 5** (`VID 0x2104`, `PID 0x0313`) on Linux, organized in two parts:
+          Open-source pure-Rust user-space USB driver for the **Tobii Eye Tracker 5** (`VID 0x2104`, `PID 0x0313`) on Linux & Windows, organized in two parts and backed by **54/54 Fang-verified** math/state kernels (`crates/tobii5-verified`):
 
-          ### Part 1 — General Tobii Eye Tracker 5 Driver on Linux
-          - **`tobii5d`** — pure-Rust user-space daemon (`nusb`, no `libusb`) supporting NDJSON (`--json`), UNIX domain socket (`--unix-socket`), OpenTrack UDP (`127.0.0.1:4242`), the shared 96-byte `TB5B` UDP bridge (`127.0.0.1:4243`), and full **display setup / eye calibration / profile management** (`tobii5d display`, `tobii5d calibrate`, `tobii5d profile`, `tobii5d stream --profile`).
-          - **`tobii5-calibrate.py`** — fullscreen Linux GUI wizard (Eye Positioning → Moving Lines Display Setup (`252 mm`) → Eye Calibration → Live Gaze Verification; Python 3 stdlib + `tkinter`, zero pip dependencies).
-          - **`99-tobii-eyetracker5.rules`** — udev rules for non-root USB access (`VID 0x2104`).
-          - **`tobii5d.service`** — `systemd` user service unit with `--bridge`, `--opentrack`, `--unix-socket`, `--auto-center`, and `--reconnect`.
+          ### Part 1 — General Tobii Eye Tracker 5 Driver (Linux + Windows Presence Keep-Awake)
+          - **`tobii5d` (built on Ubuntu 22.04 / glibc 2.35 for SteamOS, Debian 12, and Ubuntu 22.04+)** & **`tobii5d.exe`**:
+            - `probe`, `info`, `display`, `calibrate`, `profile`, `stream`
+            - Persistent **`config.toml`** (`tobii5d config init|path|show`) & axis inversion (`--invert-yaw/pitch/roll`)
+            - Live runtime control via **`tobii5d ctl`** (`recenter`, `pause`, `resume`, `toggle-pause`, `keep-awake-on/off`, `suspend-usb`, `resume-usb`, `status`)
+            - Hardware power & IR-LED control via **`tobii5d power`** (`pause`, `resume`, `sleep`, `wake`, `lowblink get|on|off`)
+            - **Presence Screen Keep-Awake** (`--keep-awake --away-timeout <secs> --presence-only`)
+          - **`tobii5-win-awake.py`** — Windows Presence Screen Keep-Awake & pause utility running alongside the official Tobii Windows service (`tobii_stream_engine.dll` + Win32 `SetThreadExecutionState`).
+          - **`tobii5-calibrate.py`** — fullscreen Linux GUI wizard with multi-monitor `--geometry`, Linux EDID monitor size detection, and automatic `suspend-usb`/`resume-usb`.
+          - **`install.sh`** — 1-command Linux installer (`--systemd`, `--proton` auto-detection for Steam & Flatpak ETS2/ATS).
+          - **`99-tobii-eyetracker5.rules`** & **`tobii5d.service`**.
 
           ### Part 2 — Euro Truck Simulator 2 (ETS2) & American Truck Simulator (ATS) Support
-          - **`liblinuxtrack.so.0`** — drop-in shim for native Linux ETS2 / ATS (`uset g_trackir "1"`) and other LinuxTrack-compatible games (no OpenTrack needed).
-          - **`tobii_gameintegration_x64.dll`** — drop-in shim for Steam Proton / Windows ETS2 / ATS enabling the built-in **Tobii Eye Tracking** settings menu over `127.0.0.1:4243`.
+          - **`liblinuxtrack.so.0`** — drop-in shim for native Linux ETS2 / ATS (`uset g_trackir "1"`, built on Ubuntu 22.04 / glibc 2.35).
+          - **`tobii_gameintegration_x64.dll`** — drop-in shim for Steam Proton / Windows ETS2 / ATS with **full in-game Tobii slider support** (`head_sensitivity_yaw/pitch/roll`, `gaze_head_ratio`, `gaze_view_sensitivity`, `center_dead_zone_size`, smoothing).
 
-          See [`README.md`](https://github.com/King4s/tobii5-linux#readme), [`docs/ETS2_ATS.md`](https://github.com/King4s/tobii5-linux/blob/main/docs/ETS2_ATS.md), and [`docs/PROTOCOL.md`](https://github.com/King4s/tobii5-linux/blob/main/docs/PROTOCOL.md) for installation instructions and protocol documentation.
+          See [`README.md`](https://github.com/King4s/tobii5-linux#readme), [`CHANGELOG.md`](https://github.com/King4s/tobii5-linux/blob/main/CHANGELOG.md), and [`docs/ETS2_ATS.md`](https://github.com/King4s/tobii5-linux/blob/main/docs/ETS2_ATS.md).
 
           Verify downloads with `sha256sum -c SHA256SUMS.txt`.
           EOF
@@ -93,7 +115,10 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
             release-assets/tobii5d \
+            release-assets/tobii5d.exe \
             release-assets/tobii5-calibrate.py \
+            release-assets/tobii5-win-awake.py \
+            release-assets/install.sh \
             release-assets/99-tobii-eyetracker5.rules \
             release-assets/tobii5d.service \
             release-assets/liblinuxtrack.so.0 \

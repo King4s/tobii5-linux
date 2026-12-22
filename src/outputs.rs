@@ -110,6 +110,9 @@ pub struct OpenTrackConfig {
     pub min_cutoff: f64,
     pub beta: f64,
     pub auto_center: bool,
+    pub invert_yaw: bool,
+    pub invert_pitch: bool,
+    pub invert_roll: bool,
 }
 
 impl OpenTrackConfig {
@@ -126,6 +129,9 @@ impl OpenTrackConfig {
             min_cutoff: 1.2,
             beta: 0.02,
             auto_center: false,
+            invert_yaw: false,
+            invert_pitch: false,
+            invert_roll: false,
         }
     }
 }
@@ -288,9 +294,9 @@ impl OpenTrackUdpSink {
             head_x_mm: (hf.x * 10.0) as f32,
             head_y_mm: (hf.y * 10.0) as f32,
             head_z_mm: (hf.z * 10.0) as f32,
-            head_yaw_deg: hf.yaw as f32,
-            head_pitch_deg: hf.pitch as f32,
-            head_roll_deg: hf.roll as f32,
+            head_yaw_deg: verified::apply_axis_sign(hf.yaw, self.cfg.invert_yaw) as f32,
+            head_pitch_deg: verified::apply_axis_sign(hf.pitch, self.cfg.invert_pitch) as f32,
+            head_roll_deg: verified::apply_axis_sign(hf.roll, self.cfg.invert_roll) as f32,
             ext_yaw_deg: ext.yaw as f32,
             ext_pitch_deg: ext.pitch as f32,
             ext_roll_deg: ext.roll as f32,
@@ -332,13 +338,16 @@ impl OpenTrackUdpSink {
             self.centered_once = true;
         }
         let centered = raw.subtract(self.center);
+        let yaw = self.filters[3].filter(centered.yaw, dt_sec);
+        let pitch = self.filters[4].filter(centered.pitch, dt_sec);
+        let roll = self.filters[5].filter(centered.roll, dt_sec);
         OpenTrackPose {
             x: self.filters[0].filter(centered.x, dt_sec),
             y: self.filters[1].filter(centered.y, dt_sec),
             z: self.filters[2].filter(centered.z, dt_sec),
-            yaw: self.filters[3].filter(centered.yaw, dt_sec),
-            pitch: self.filters[4].filter(centered.pitch, dt_sec),
-            roll: self.filters[5].filter(centered.roll, dt_sec),
+            yaw: verified::apply_axis_sign(yaw, self.cfg.invert_yaw),
+            pitch: verified::apply_axis_sign(pitch, self.cfg.invert_pitch),
+            roll: verified::apply_axis_sign(roll, self.cfg.invert_roll),
         }
     }
 

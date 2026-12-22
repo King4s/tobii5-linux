@@ -7,7 +7,7 @@ This project is organized into **two parts**:
 1. **Part 1 — General Tobii Eye Tracker 5 Support on Linux (`tobii5d`)**
    - Pure-Rust user-space USB driver using [`nusb`](https://crates.io/crates/nusb) (no `libusb` C dependency; talks directly to Linux `usbdevfs`).
    - udev rules, optional `systemd` user service, and complete protocol documentation ([docs/PROTOCOL.md](docs/PROTOCOL.md)).
-   - Formally verified core math kernels in [fang/tobii5_core.fg](fang/tobii5_core.fg) (`48/48` VCs proved, SHA-256 certificate in [fang/tobii5_core.cert.json](fang/tobii5_core.cert.json)), shared across `tobii5d` and both shims via `crates/tobii5-verified`.
+   - Formally verified core math and state kernels in [fang/tobii5_core.fg](fang/tobii5_core.fg) (`54/54` VCs proved, SHA-256 certificate in [fang/tobii5_core.cert.json](fang/tobii5_core.cert.json)), shared across `tobii5d` and both shims via `crates/tobii5-verified`.
    - General-purpose outputs for **any Linux app or game**: NDJSON stdout (`--json`), UNIX domain socket (`--unix-socket`), OpenTrack UDP (`127.0.0.1:4242`), and the open **96-byte little-endian `TB5B` UDP bridge** (`127.0.0.1:4243`).
 
 2. **Part 2 — Euro Truck Simulator 2 (ETS2) & American Truck Simulator (ATS) Support**
@@ -26,13 +26,23 @@ Prebuilt release artifacts are published on GitHub Releases:
 - **[Latest Release (`tobii5-linux`)](https://github.com/King4s/tobii5-linux/releases/latest)**
 
 Each release includes:
-- `tobii5d` — Linux x86_64 user-space driver daemon (**Part 1**)
-- `tobii5-calibrate.py` — fullscreen Linux GUI display setup & eye calibration wizard (**Part 1**)
+- `tobii5d` — Linux x86_64 daemon built on Ubuntu 22.04 / glibc 2.35 for SteamOS, Debian 12, and Ubuntu 22.04+ (**Part 1**)
+- `tobii5d.exe` — Windows x86_64 daemon & CLI (**Part 1**)
+- `tobii5-calibrate.py` — fullscreen Linux GUI display setup & eye calibration wizard with EDID & multi-monitor support (**Part 1**)
+- `tobii5-win-awake.py` — Windows Presence Screen Keep-Awake & pause utility running alongside the official Tobii Windows service (**Part 1**)
+- `install.sh` — 1-command Linux installer with `SHA256SUMS.txt` verification (**Part 1 + 2**)
 - `99-tobii-eyetracker5.rules` — udev rules for non-root USB access (**Part 1**)
 - `tobii5d.service` — `systemd` user service unit (**Part 1**)
 - `liblinuxtrack.so.0` — Native Linux ETS2/ATS & LinuxTrack shim (**Part 2**)
 - `tobii_gameintegration_x64.dll` — Steam Proton / Windows ETS2/ATS Tobii Game Integration shim (**Part 2**)
 - `SHA256SUMS.txt` — checksums for verifying downloaded files (`sha256sum -c SHA256SUMS.txt`)
+
+### One-Command Linux Install
+
+```bash
+curl -fsSL https://github.com/King4s/tobii5-linux/releases/latest/download/install.sh | bash -s -- --systemd --proton
+```
+*(Omit `--proton` for native Linux only, or pass `--from-dir <dir>` to install locally downloaded assets.)*
 
 ---
 
@@ -108,7 +118,42 @@ tobii5d profile apply default
 tobii5d stream --profile default --bridge 127.0.0.1:4243 --auto-center --reconnect
 ```
 
-### 4. Optional `systemd` User Service
+### 4. Runtime Control, Power/IR-LEDs, `config.toml` & Presence Keep-Awake
+
+```bash
+# Generate and inspect persistent config (~/.config/tobii5/config.toml or %APPDATA%\tobii5\config.toml)
+tobii5d config init
+tobii5d config show
+
+# Control a running `tobii5d stream` instance (default UDP 127.0.0.1:4244)
+tobii5d ctl recenter
+tobii5d ctl toggle-pause     # pauses output (and IR LEDs when --pause-leds / pause_leds_on_pause=true)
+tobii5d ctl keep-awake-on    # or keep-awake-off
+tobii5d ctl status
+
+# Direct hardware power & IR-LED control
+tobii5d power pause          # turn off IR emitters (opcode 3100 = 1)
+tobii5d power resume         # turn emitters back on (opcode 3100 = 0)
+tobii5d power sleep          # power-save mode (opcode 3000)
+tobii5d power wake           # wake from power-save (opcode 3010)
+tobii5d power lowblink get   # or on | off (opcodes 1920 / 1930)
+```
+
+**Windows Presence Screen Keep-Awake (with official Tobii service running):**
+
+```powershell
+# Keeps the Windows display awake while seated in front of the tracker;
+# releases sleep lock after 10 s away or when paused ('p' + Enter, or UDP 127.0.0.1:4245).
+python tools/tobii5-win-awake.py --away-timeout 10 --pause-leds --verbose
+```
+
+**Linux / standalone Presence Screen Keep-Awake (`tobii5d`):**
+
+```bash
+tobii5d stream --keep-awake --presence-only --away-timeout 10 --pause-leds
+```
+
+### 5. Optional `systemd` User Service
 
 The provided unit ([linux/tobii5d.service](linux/tobii5d.service)) starts `tobii5d` with `--bridge 127.0.0.1:4243`, `--opentrack 127.0.0.1:4242`, `--unix-socket %t/tobii5d.sock`, `--auto-center`, and `--reconnect`:
 
@@ -118,7 +163,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now tobii5d.service
 ```
 
-### 5. Verify the Formal Proof Certificate
+### 6. Verify the Formal Proof Certificate
 
 ```bash
 fang cert --verify fang/tobii5_core.cert.json
@@ -190,7 +235,10 @@ Select **UDP over network (port 4242)** as Input in OpenTrack.
 | `src/` | **Part 1:** `tobii5d` daemon (`probe`, `info`, `display`, `calibrate`, `profile`, `stream`), USB/SCP/TTP/auth, stream parser, outputs, and `TB5B` bridge protocol |
 | `src/calibration.rs`, `src/cli_calibrate.rs` | **Part 1:** Display setup (`1440`/`1480`), eye calibration (`1010`–`1120`), profile storage (`~/.config/tobii5/profiles/`), and `--json-rpc` bridge |
 | `tools/tobii5-calibrate.py` | **Part 1:** Fullscreen Linux GUI wizard (eye positioning, moving lines display setup, calibration, gaze verification; stdlib + `tkinter`) |
-| `crates/tobii5-verified/` | Shared zero-dependency Fang-verified (`fang/tobii5_core.fg`, `48/48` VCs proved) kernels for chunking, TTP length, fixed-point conversion, deadzone, blending, One-Euro filter, centering, ring indexing, display/guide geometry, `TB5B` offsets, and gaze normalization |
+| `crates/tobii5-verified/` | Shared zero-dependency Fang-verified (`fang/tobii5_core.fg`, `54/54` VCs proved) kernels for chunking, TTP length, fixed-point conversion, deadzone, blending, One-Euro filter, centering, ring indexing, display/guide geometry, `TB5B` offsets, gaze normalization, axis sign, Presence keep-awake, and TGI Extended View blending/smoothing |
+| `src/power.rs`, `src/config.rs` | **Part 1:** Hardware power/pause/low-blink opcodes, `KeepAwakeController`, zero-dep `config.toml`, and `tobii5d ctl` UDP server/client |
+| `tools/tobii5-win-awake.py` | **Part 1:** Standalone Windows Presence Screen Keep-Awake & pause utility via `tobii_stream_engine.dll` |
+| `linux/install.sh` | **Part 1 + 2:** 1-command Linux installer with `SHA256SUMS.txt` verification and Steam/Flatpak Proton ETS2/ATS auto-detection |
 | `src/verified.rs` | Re-export shim pointing to `tobii5_verified::*` |
 | `crates/linuxtrack-tobii5/` | **Part 2:** drop-in `liblinuxtrack.so.0` C-ABI shim for native Linux ETS2/ATS & LinuxTrack games (uses `tobii5-verified`) |
 | `crates/tgi-tobii5/` | **Part 2:** drop-in `tobii_gameintegration_x64.dll` shim with MSVC x64 C++ vtables for Proton/Windows ETS2/ATS (uses `tobii5-verified`) |

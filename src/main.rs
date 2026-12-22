@@ -4,15 +4,22 @@ mod cli_calibrate;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use cli_calibrate::{cmd_calibrate, cmd_display, cmd_profile, CalibrateArgs, DisplayAction, ProfileAction};
+use cli_calibrate::{
+    cmd_calibrate, cmd_config, cmd_ctl, cmd_display, cmd_power, cmd_profile, CalibrateArgs,
+    ConfigAction, DisplayAction, PowerAction, ProfileAction,
+};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tobii5_linux::commands::TobiiClient;
+use tobii5_linux::config::{load_file_config, CtlCommand, CtlServer, CtlStatus, DEFAULT_CTL_ADDR};
 use tobii5_linux::outputs::{JsonStdoutSink, OpenTrackConfig, OpenTrackUdpSink};
-use tobii5_linux::streams::{decode_stream_packet, STREAM_GAZE, STREAM_NOTIFY, STREAM_USER_PRESENCE};
+use tobii5_linux::power::KeepAwakeController;
+use tobii5_linux::streams::{
+    decode_stream_packet, TrackerEvent, STREAM_GAZE, STREAM_NOTIFY, STREAM_USER_PRESENCE,
+};
 use tobii5_linux::ttp::MessageType;
 use tobii5_linux::usb::probe_devices;
 use tobii5_linux::DriverError;
@@ -33,6 +40,7 @@ struct Cli {
 }
 
 #[derive(Subcommand, Debug)]
+#[allow(clippy::large_enum_variant)]
 enum Command {
     /// List attached Tobii USB devices (read-only descriptor enumeration).
     Probe {
@@ -57,8 +65,30 @@ enum Command {
         #[command(subcommand)]
         action: ProfileAction,
     },
+    /// Control tracker power state, IR emitters, and low-blink mode.
+    Power {
+        #[command(subcommand)]
+        action: PowerAction,
+    },
+    /// Send a runtime control command to a running `tobii5d stream` instance.
+    Ctl {
+        /// Control UDP address of the running daemon.
+        #[arg(long, default_value = DEFAULT_CTL_ADDR)]
+        addr: SocketAddr,
+        /// Command: recenter | pause | resume | toggle-pause | keep-awake-on | keep-awake-off | suspend-usb | resume-usb | status.
+        command: String,
+    },
+    /// Inspect or initialize the persistent config.toml file.
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
+    },
     /// Stream gaze/head-pose telemetry to stdout, Unix socket, and/or OpenTrack UDP.
     Stream {
+        /// Optional path to config.toml (defaults to ~/.config/tobii5/config.toml if present).
+        #[arg(long)]
+        config: Option<PathBuf>,
+
         /// Optional saved calibration profile name to apply upon connecting.
         #[arg(long)]
         profile: Option<String>,
@@ -79,33 +109,41 @@ enum Command {
         #[arg(long)]
         bridge: Option<SocketAddr>,
 
+        /// Localhost UDP address for runtime control (`tobii5d ctl`).
+        #[arg(long)]
+        ctl: Option<SocketAddr>,
+
+        /// Disable the localhost UDP control server.
+        #[arg(long)]
+        no_ctl: bool,
+
         /// Weight assigned to head yaw/pitch when blending with gaze.
-        #[arg(long, default_value_t = 0.75)]
-        head_weight: f64,
+        #[arg(long)]
+        head_weight: Option<f64>,
 
         /// Weight assigned to gaze yaw/pitch when blending with head pose.
-        #[arg(long, default_value_t = 0.25)]
-        gaze_weight: f64,
+        #[arg(long)]
+        gaze_weight: Option<f64>,
 
         /// Horizontal full-span yaw range in degrees for gaze->6DoF mapping.
-        #[arg(long, default_value_t = 35.0)]
-        gaze_yaw_deg: f64,
+        #[arg(long)]
+        gaze_yaw_deg: Option<f64>,
 
         /// Vertical full-span pitch range in degrees for gaze->6DoF mapping.
-        #[arg(long, default_value_t = 25.0)]
-        gaze_pitch_deg: f64,
+        #[arg(long)]
+        gaze_pitch_deg: Option<f64>,
 
         /// Normalized radial gaze deadzone (0.0..0.99).
-        #[arg(long, default_value_t = 0.06)]
-        deadzone: f64,
+        #[arg(long)]
+        deadzone: Option<f64>,
 
         /// One-Euro filter minimum cutoff frequency in Hz (lower = calmer at rest).
-        #[arg(long, default_value_t = 1.2)]
-        min_cutoff: f64,
+        #[arg(long)]
+        min_cutoff: Option<f64>,
 
         /// One-Euro filter speed coefficient (higher = faster response to turns).
-        #[arg(long, default_value_t = 0.02)]
-        beta: f64,
+        #[arg(long)]
+        beta: Option<f64>,
 
         /// Zero OpenTrack output on the first valid pose received.
         #[arg(long)]
@@ -114,6 +152,34 @@ enum Command {
         /// Automatically reconnect every 2s if USB disconnects or fails to open.
         #[arg(long)]
         reconnect: bool,
+
+        /// Invert output yaw axis.
+        #[arg(long)]
+        invert_yaw: bool,
+
+        /// Invert output pitch axis.
+        #[arg(long)]
+        invert_pitch: bool,
+
+        /// Invert output roll axis.
+        #[arg(long)]
+        invert_roll: bool,
+
+        /// Keep the display awake while user presence (0x1770) is detected.
+        #[arg(long)]
+        keep_awake: bool,
+
+        /// Seconds after user leaves before releasing screen keep-awake assertion.
+        #[arg(long)]
+        away_timeout: Option<u64>,
+
+        /// Subscribe only to presence streams (0x0504, 0x1770) for minimal CPU usage.
+        #[arg(long)]
+        presence_only: bool,
+
+        /// Pause tracker IR emitters when paused via `tobii5d ctl pause`.
+        #[arg(long)]
+        pause_leds: bool,
 
         /// Print NDJSON events to stdout.
         #[arg(long)]
@@ -170,12 +236,18 @@ fn main() -> Result<()> {
         Command::Display { action } => cmd_display(cli.pid, cli.serial.as_deref(), action),
         Command::Calibrate(args) => cmd_calibrate(cli.pid, cli.serial.as_deref(), args),
         Command::Profile { action } => cmd_profile(cli.pid, cli.serial.as_deref(), action),
+        Command::Power { action } => cmd_power(cli.pid, cli.serial.as_deref(), action),
+        Command::Ctl { addr, command } => cmd_ctl(addr, &command),
+        Command::Config { action } => cmd_config(action),
         Command::Stream {
+            config,
             profile,
             streams,
             freq,
             opentrack,
             bridge,
+            ctl,
+            no_ctl,
             head_weight,
             gaze_weight,
             gaze_yaw_deg,
@@ -185,30 +257,53 @@ fn main() -> Result<()> {
             beta,
             auto_center,
             reconnect,
+            invert_yaw,
+            invert_pitch,
+            invert_roll,
+            keep_awake,
+            away_timeout,
+            presence_only,
+            pause_leds,
             json,
             unix_socket,
             raw,
-        } => cmd_stream(StreamConfig {
-            pid: cli.pid,
-            serial: cli.serial,
-            profile,
-            stream_ids: parse_stream_list(&streams),
-            freq,
-            opentrack,
-            bridge,
-            head_weight,
-            gaze_weight,
-            gaze_yaw_deg,
-            gaze_pitch_deg,
-            deadzone,
-            min_cutoff,
-            beta,
-            auto_center,
-            reconnect,
-            json,
-            unix_socket,
-            raw,
-        }),
+        } => {
+            let fc = load_file_config(config.as_deref())?;
+            let ctl_addr = if no_ctl {
+                None
+            } else {
+                Some(ctl.or(fc.ctl_addr).unwrap_or_else(|| DEFAULT_CTL_ADDR.parse().unwrap()))
+            };
+            cmd_stream(StreamConfig {
+                pid: cli.pid,
+                serial: cli.serial,
+                profile: profile.or(fc.profile),
+                stream_ids: parse_stream_list(&streams),
+                freq,
+                opentrack: opentrack.or(fc.opentrack),
+                bridge: bridge.or(fc.bridge),
+                ctl_addr,
+                head_weight: head_weight.or(fc.head_weight).unwrap_or(0.75),
+                gaze_weight: gaze_weight.or(fc.gaze_weight).unwrap_or(0.25),
+                gaze_yaw_deg: gaze_yaw_deg.or(fc.gaze_yaw_deg).unwrap_or(35.0),
+                gaze_pitch_deg: gaze_pitch_deg.or(fc.gaze_pitch_deg).unwrap_or(25.0),
+                deadzone: deadzone.or(fc.deadzone).unwrap_or(0.06),
+                min_cutoff: min_cutoff.or(fc.min_cutoff).unwrap_or(1.2),
+                beta: beta.or(fc.beta).unwrap_or(0.02),
+                auto_center: auto_center || fc.auto_center.unwrap_or(false),
+                reconnect: reconnect || fc.reconnect.unwrap_or(false),
+                invert_yaw: invert_yaw || fc.invert_yaw.unwrap_or(false),
+                invert_pitch: invert_pitch || fc.invert_pitch.unwrap_or(false),
+                invert_roll: invert_roll || fc.invert_roll.unwrap_or(false),
+                keep_awake: keep_awake || fc.keep_awake.unwrap_or(false),
+                away_timeout_secs: away_timeout.or(fc.away_timeout_secs).unwrap_or(10),
+                presence_only: presence_only || fc.presence_only.unwrap_or(false),
+                pause_leds: pause_leds || fc.pause_leds_on_pause.unwrap_or(false),
+                json,
+                unix_socket,
+                raw,
+            })
+        }
     }
 }
 
@@ -311,6 +406,7 @@ struct StreamConfig {
     freq: Option<f32>,
     opentrack: Option<SocketAddr>,
     bridge: Option<SocketAddr>,
+    ctl_addr: Option<SocketAddr>,
     head_weight: f64,
     gaze_weight: f64,
     gaze_yaw_deg: f64,
@@ -320,9 +416,33 @@ struct StreamConfig {
     beta: f64,
     auto_center: bool,
     reconnect: bool,
+    invert_yaw: bool,
+    invert_pitch: bool,
+    invert_roll: bool,
+    keep_awake: bool,
+    away_timeout_secs: u64,
+    presence_only: bool,
+    pause_leds: bool,
     json: bool,
     unix_socket: Option<PathBuf>,
     raw: bool,
+}
+
+fn status_json(
+    connected: bool,
+    paused: bool,
+    usb_suspended: bool,
+    awake: &KeepAwakeController,
+) -> serde_json::Value {
+    serde_json::json!(CtlStatus {
+        connected,
+        paused,
+        usb_suspended,
+        present: awake.is_present(),
+        keep_awake_enabled: awake.enabled,
+        screen_awake_held: awake.is_holding(),
+        away_secs: awake.away_secs(),
+    })
 }
 
 fn install_ctrlc_handler() -> Arc<AtomicBool> {
@@ -338,17 +458,16 @@ fn install_ctrlc_handler() -> Arc<AtomicBool> {
 
 fn cmd_stream(cfg: StreamConfig) -> Result<()> {
     let running = install_ctrlc_handler();
-    let active_streams = if cfg.stream_ids.is_empty() {
+    let active_streams = if cfg.presence_only {
+        vec![STREAM_NOTIFY, STREAM_USER_PRESENCE]
+    } else if cfg.stream_ids.is_empty() {
         vec![STREAM_GAZE, STREAM_NOTIFY, STREAM_USER_PRESENCE]
     } else {
         cfg.stream_ids.clone()
     };
 
     let mut ot_sink = if cfg.opentrack.is_some() || cfg.bridge.is_some() {
-        let target = cfg
-            .opentrack
-            .or(cfg.bridge)
-            .unwrap();
+        let target = cfg.opentrack.or(cfg.bridge).unwrap();
         Some(OpenTrackUdpSink::new(OpenTrackConfig {
             target,
             send_opentrack: cfg.opentrack.is_some(),
@@ -361,13 +480,34 @@ fn cmd_stream(cfg: StreamConfig) -> Result<()> {
             min_cutoff: cfg.min_cutoff,
             beta: cfg.beta,
             auto_center: cfg.auto_center,
+            invert_yaw: cfg.invert_yaw,
+            invert_pitch: cfg.invert_pitch,
+            invert_roll: cfg.invert_roll,
         })?)
     } else {
         None
     };
 
+    let ctl_server = match cfg.ctl_addr {
+        Some(addr) => match CtlServer::bind(addr) {
+            Ok(s) => {
+                tracing::info!("Control UDP listening on {addr}");
+                Some(s)
+            }
+            Err(e) => {
+                tracing::warn!("Could not bind control UDP {addr}: {e}");
+                None
+            }
+        },
+        None => None,
+    };
+
+    let mut awake = KeepAwakeController::new(cfg.keep_awake, cfg.away_timeout_secs);
+    let mut paused = false;
+    let mut usb_suspended = false;
+
     let print_json =
-        cfg.json || (cfg.opentrack.is_none() && cfg.bridge.is_none() && cfg.unix_socket.is_none());
+        cfg.json || (cfg.opentrack.is_none() && cfg.bridge.is_none() && cfg.unix_socket.is_none() && !cfg.keep_awake);
     let mut json_sink = print_json.then(JsonStdoutSink::new);
 
     #[cfg(unix)]
@@ -381,6 +521,32 @@ fn cmd_stream(cfg: StreamConfig) -> Result<()> {
     }
 
     while running.load(Ordering::SeqCst) {
+        if usb_suspended {
+            awake.release();
+            if let Some(ctl) = &ctl_server {
+                while let Some((cmd, from)) = ctl.poll() {
+                    match cmd {
+                        CtlCommand::ResumeUsb => {
+                            usb_suspended = false;
+                            ctl.reply(from, &serde_json::json!({"ok": true, "usb_suspended": false}));
+                        }
+                        CtlCommand::Status => {
+                            ctl.reply(from, &status_json(false, paused, true, &awake));
+                        }
+                        CtlCommand::KeepAwake(on) => {
+                            awake.enabled = on;
+                            ctl.reply(from, &serde_json::json!({"ok": true, "keep_awake": on}));
+                        }
+                        _ => {
+                            ctl.reply(from, &serde_json::json!({"ok": false, "error": "usb suspended"}));
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+
         let mut client = match TobiiClient::connect(cfg.pid, cfg.serial.as_deref()) {
             Ok(c) => c,
             Err(e) if cfg.reconnect && running.load(Ordering::SeqCst) => {
@@ -415,9 +581,68 @@ fn cmd_stream(cfg: StreamConfig) -> Result<()> {
         let mut broken_pipe = false;
         let mut disconnect_err: Option<DriverError> = None;
         while running.load(Ordering::SeqCst) {
-            let pkt = match client.next_async_packet(Duration::from_millis(500)) {
+            if let Some(ctl) = &ctl_server {
+                while let Some((cmd, from)) = ctl.poll() {
+                    match cmd {
+                        CtlCommand::Recenter => {
+                            if let Some(sink) = &mut ot_sink {
+                                sink.recenter();
+                            }
+                            ctl.reply(from, &serde_json::json!({"ok": true, "recentered": true}));
+                        }
+                        CtlCommand::Pause | CtlCommand::Resume | CtlCommand::TogglePause => {
+                            let target_pause = match cmd {
+                                CtlCommand::Pause => true,
+                                CtlCommand::Resume => false,
+                                _ => !paused,
+                            };
+                            if target_pause != paused {
+                                paused = target_pause;
+                                if paused {
+                                    awake.release();
+                                    if cfg.pause_leds {
+                                        let _ = client.pause_device();
+                                        let _ = client.power_save_activate();
+                                    }
+                                } else if cfg.pause_leds {
+                                    let _ = client.power_save_deactivate();
+                                    let _ = client.resume_device();
+                                }
+                            }
+                            ctl.reply(from, &serde_json::json!({"ok": true, "paused": paused}));
+                        }
+                        CtlCommand::KeepAwake(on) => {
+                            awake.enabled = on;
+                            if !on {
+                                awake.release();
+                            }
+                            ctl.reply(from, &serde_json::json!({"ok": true, "keep_awake": on}));
+                        }
+                        CtlCommand::SuspendUsb => {
+                            usb_suspended = true;
+                            awake.release();
+                            ctl.reply(from, &serde_json::json!({"ok": true, "usb_suspended": true}));
+                            break;
+                        }
+                        CtlCommand::ResumeUsb => {
+                            ctl.reply(from, &serde_json::json!({"ok": true, "usb_suspended": false}));
+                        }
+                        CtlCommand::Status => {
+                            ctl.reply(from, &status_json(true, paused, false, &awake));
+                        }
+                    }
+                }
+            }
+            if usb_suspended {
+                break;
+            }
+
+            let pkt = match client.next_async_packet(Duration::from_millis(200)) {
                 Ok(Some(p)) => p,
-                Ok(None) => continue,
+                Ok(None) => {
+                    awake.update(None, paused);
+                    continue;
+                }
                 Err(e) => {
                     disconnect_err = Some(e);
                     break;
@@ -427,8 +652,22 @@ fn cmd_stream(cfg: StreamConfig) -> Result<()> {
                 continue;
             }
             let ev = decode_stream_packet(&pkt, cfg.raw);
-            if let Some(sink) = &mut ot_sink {
-                sink.handle_event(&ev)?;
+            match &ev {
+                TrackerEvent::Presence { present, .. } => {
+                    awake.update(Some(*present), paused);
+                }
+                TrackerEvent::Gaze(g) if g.gaze_valid => {
+                    awake.update(Some(true), paused);
+                }
+                _ => {
+                    awake.update(None, paused);
+                }
+            }
+
+            if !paused {
+                if let Some(sink) = &mut ot_sink {
+                    sink.handle_event(&ev)?;
+                }
             }
             if let Some(sink) = &mut json_sink {
                 match sink.handle_event(&ev) {
@@ -450,9 +689,13 @@ fn cmd_stream(cfg: StreamConfig) -> Result<()> {
             let _ = client.unsubscribe_stream(sid);
         }
         let _ = client.close();
+        awake.release();
 
         if broken_pipe || !running.load(Ordering::SeqCst) {
             break;
+        }
+        if usb_suspended {
+            continue;
         }
         if let Some(e) = disconnect_err {
             if cfg.reconnect {

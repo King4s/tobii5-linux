@@ -169,6 +169,11 @@ Note: `type = 0x14` (string) and `type = 0x15` (blob) place an inner `u32 BE` by
 | `set_frequencies_output` | `1620` (`0x0654`) | `0x03` fixed32 Hz | status |
 | `get_output_frequency` | `1610` (`0x064A`) | *(none)* | `f32` Hz |
 | `enumerate_output_frequencies` | `1630` (`0x065E`) | *(none)* | `f32` array |
+| `get_lowblinkmode` | `1920` (`0x0780`) | *(none)* | `u32` flag (`FUN_1402c6790`) |
+| `set_lowblinkmode` | `1930` (`0x078A`) | `0x02` `0`/`1` | status (`FUN_1402c67b0`) |
+| `power_save_activate` | `3000` (`0x0BB8`) | *(none)* | status (`FUN_1402c6c40`) |
+| `power_save_deactivate` | `3010` (`0x0BC2`) | *(none)* | status (`FUN_1402c6c60`) |
+| `pause_device` / `resume_device` | `3100` (`0x0C1C`) | `0x02` `1`=pause, `0`=resume | status (`FUN_1402c6d80`) |
 
 ---
 

@@ -83,6 +83,45 @@ def compute_display_mm(left_norm: float, right_norm: float, aspect_w: float, asp
     return width_mm, height_mm, offset_x_mm
 
 
+def read_linux_edid_mm() -> tuple[float, float, str] | None:
+    """Read physical monitor (width_mm, height_mm, connector) from /sys/class/drm/*/edid."""
+    drm = Path("/sys/class/drm")
+    if not drm.is_dir():
+        return None
+    for edid_path in sorted(drm.glob("card*-*/edid")):
+        try:
+            data = edid_path.read_bytes()
+        except OSError:
+            continue
+        if len(data) < 128 or data[:8] != b"\x00\xff\xff\xff\xff\xff\xff\x00":
+            continue
+        # Detailed Timing Descriptor #1 (bytes 54..71): image size in mm (12-bit each).
+        w_mm = data[66] | ((data[68] & 0xF0) << 4)
+        h_mm = data[67] | ((data[68] & 0x0F) << 8)
+        if w_mm >= 150 and h_mm >= 100:
+            return float(w_mm), float(h_mm), edid_path.parent.name
+        # Fallback to Basic Display Parameters (bytes 21, 22 in cm).
+        w_cm, h_cm = data[21], data[22]
+        if w_cm >= 15 and h_cm >= 10:
+            return float(w_cm * 10), float(h_cm * 10), edid_path.parent.name
+    return None
+
+
+def send_ctl_best_effort(binary: str, ctl_addr: str | None, command: str) -> None:
+    if not ctl_addr:
+        return
+    try:
+        subprocess.run(
+            [binary, "ctl", "--addr", ctl_addr, command],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+            check=False,
+        )
+    except Exception:
+        pass
+
+
 class StreamReader:
     """Background reader for `tobii5d stream --json`."""
 
@@ -223,12 +262,19 @@ class TobiiWizardApp:
         self.root = tk.Tk()
         self.root.title("Tobii Eye Tracker 5 — Display Setup & Calibration")
         self.root.configure(bg=BG)
-        self.root.attributes("-fullscreen", True)
+        if args.geometry:
+            self.root.overrideredirect(True)
+            self.root.geometry(args.geometry)
+            size_part = args.geometry.split("+")[0].split("-")[0]
+            gw, gh = size_part.split("x", 1)
+            self.screen_w, self.screen_h = int(gw), int(gh)
+        else:
+            self.root.attributes("-fullscreen", True)
+            self.screen_w = self.root.winfo_screenwidth()
+            self.screen_h = self.root.winfo_screenheight()
         self.root.bind("<Escape>", lambda _e: self.quit())
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
 
-        self.screen_w = self.root.winfo_screenwidth()
-        self.screen_h = self.root.winfo_screenheight()
         gcd = math.gcd(self.screen_w, self.screen_h) or 1
         self.aspect_w = self.screen_w / gcd
         self.aspect_h = self.screen_h / gcd
@@ -242,14 +288,26 @@ class TobiiWizardApp:
         )
         self.canvas.pack(fill=tk.BOTH, expand=True)
 
+        self.ctl_addr = None if args.no_ctl else args.ctl_addr
+        self._suspended_daemon = False
+        if self.ctl_addr:
+            send_ctl_best_effort(self.binary, self.ctl_addr, "suspend-usb")
+            self._suspended_daemon = True
+
         self.stream = StreamReader(self.binary, self.extra_args)
         self.rpc = CalibrateRpc(self.binary, self.extra_args)
         self._after_id: str | None = None
         self._mode = ""
 
-        # Moving-lines state (normalized X positions)
-        self.left_norm = 0.25
-        self.right_norm = 0.75
+        # Moving-lines state (normalized X positions), seeded from Linux EDID when available
+        self.edid_info = read_linux_edid_mm()
+        if self.edid_info and self.edid_info[0] > IS5_GUIDE_WIDTH_MM:
+            half_span = (IS5_GUIDE_WIDTH_MM / self.edid_info[0]) * 0.5
+            self.left_norm = max(0.05, 0.5 - half_span)
+            self.right_norm = min(0.95, 0.5 + half_span)
+        else:
+            self.left_norm = 0.25
+            self.right_norm = 0.75
         self.dragging: str | None = None
 
         # Calibration state
@@ -456,9 +514,13 @@ class TobiiWizardApp:
             text="Drag the two vertical lines (or Left/Right to resize, A/D to shift) onto the two white markers on the Tobii Eye Tracker 5 (252 mm apart).",
             fill=MUTED, font=("Sans", 13),
         )
+        edid_hint = ""
+        if self.edid_info:
+            ew, eh, conn = self.edid_info
+            edid_hint = f"  |  EDID ({conn}): {ew:.0f} x {eh:.0f} mm"
         self.canvas.create_text(
             w / 2, h * 0.31,
-            text=f"Estimated screen: {width_mm:.0f} x {height_mm:.0f} mm  |  Horizontal offset: {offset_x_mm:+.1f} mm",
+            text=f"Estimated screen: {width_mm:.0f} x {height_mm:.0f} mm  |  Horizontal offset: {offset_x_mm:+.1f} mm{edid_hint}",
             fill=ACCENT, font=("Sans", 14, "bold"),
         )
         self._draw_button(w / 2 - 130, h * 0.42, "Save & Continue (Enter)", OK_COLOR, "save", w=230)
@@ -622,6 +684,9 @@ class TobiiWizardApp:
         self._clear_timers_and_bindings()
         self.stream.stop()
         self.rpc.close()
+        if self._suspended_daemon and self.ctl_addr:
+            send_ctl_best_effort(self.binary, self.ctl_addr, "resume-usb")
+            self._suspended_daemon = False
         self.root.destroy()
 
     def run(self) -> None:
@@ -638,6 +703,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--profile", default="default", help="Profile name to save after calibration.")
     parser.add_argument("--mode", choices=["wizard", "display", "calibrate", "verify"], default="wizard")
     parser.add_argument("--points", type=int, choices=[5, 6, 7, 9], default=7)
+    parser.add_argument("--geometry", default=None, help="Explicit WxH+X+Y geometry for multi-monitor setups.")
+    parser.add_argument("--ctl-addr", default="127.0.0.1:4244", help="Daemon UDP control address for suspend-usb/resume-usb.")
+    parser.add_argument("--no-ctl", action="store_true", help="Do not send suspend-usb/resume-usb to a running tobii5d daemon.")
     return parser.parse_args()
 
 

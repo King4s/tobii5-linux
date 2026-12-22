@@ -447,6 +447,32 @@ mod tests {
         assert!(GetExtendedViewTransformation(&mut tf));
         assert!((tf.rotation.yaw_degrees - 14.0).abs() < 1e-4);
 
+        // Verify in-game ETS2/ATS advanced sliders drive Extended View output.
+        let mut adv = ExtendedViewAdvancedSettings::default();
+        let mut simple = ExtendedViewSimpleSettings::default();
+        let feats = unsafe { ((*(*api).vtable).get_features)(api_ptr) };
+        let ev = unsafe {
+            let fvt = &*(*(feats as *mut CppObject<crate::vtables::IFeaturesVtable>)).vtable;
+            (fvt.get_extended_view)(feats)
+        };
+        let ev_vt = unsafe { &*(*(ev as *mut CppObject<crate::vtables::IExtendedViewVtable>)).vtable };
+        simple.max_yaw_angle_degrees = 45.0;
+        simple.max_pitch_up_angle_degrees = 30.0;
+        simple.max_pitch_down_angle_degrees = 30.0;
+        simple.center_dead_zone_size = 0.0;
+        adv.head_sensitivity_yaw = 2.0;
+        adv.head_sensitivity_pitch = 1.0;
+        adv.head_sensitivity_roll = 1.0;
+        adv.gaze_view_sensitivity = 1.0;
+        adv.gaze_head_ratio = 0.5;
+        adv.head_smoothing_factor = 0.0;
+        assert!((ev_vt.update_simple_settings)(ev, &simple));
+        assert!((ev_vt.update_advanced_settings)(ev, &adv));
+        let mut tf_adv = Transformation::default();
+        (ev_vt.get_transformation)(ev, &mut tf_adv);
+        // head_yaw=8.0*2.0 (=16.0) + gaze_x=0.5*1.0*0.5*22.5 (=5.625) = 21.625 deg
+        assert!((tf_adv.rotation.yaw_degrees - 21.625).abs() < 1e-3, "got {}", tf_adv.rotation.yaw_degrees);
+
         Shutdown();
     }
 }

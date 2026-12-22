@@ -108,6 +108,29 @@ pub fn tgi_gaze_norm_y(gy: f64) -> f64 {
     if v < ((-(1.0_f64))) { (-(1.0_f64)) } else { if v > 1.0_f64 { 1.0_f64 } else { v } }
 }
 
+#[allow(unused_unsafe, unused_parens)]
+pub fn apply_axis_sign(val: f64, invert: bool) -> f64 {
+    if invert { 0.0_f64 - val } else { val }
+}
+
+#[allow(unused_unsafe, unused_parens)]
+pub fn presence_keep_awake(present: bool, away_secs: u64, away_timeout_secs: u64, paused: bool) -> bool {
+    if paused { false } else { if present { true } else { away_secs < away_timeout_secs } }
+}
+
+#[allow(unused_unsafe, unused_parens)]
+pub fn tgi_smooth_step(prev: f64, target: f64, smoothing_factor: f64) -> f64 {
+    let f = if smoothing_factor < 0.0_f64 { 0.0_f64 } else { if smoothing_factor > 0.98_f64 { 0.98_f64 } else { smoothing_factor } };
+    (prev * f) + (target * (1.0_f64 - f))
+}
+
+#[allow(unused_unsafe, unused_parens)]
+pub fn tgi_extended_axis(head_deg: f64, gaze_norm: f64, head_sens: f64, gaze_sens: f64, gaze_head_ratio: f64, max_gaze_deg: f64, min_deg: f64, max_deg: f64) -> f64 {
+    let ratio = if gaze_head_ratio < 0.0_f64 { 0.0_f64 } else { if gaze_head_ratio > 1.0_f64 { 1.0_f64 } else { gaze_head_ratio } };
+    let raw = (head_deg * head_sens) + (((gaze_norm * gaze_sens) * ratio) * max_gaze_deg);
+    if raw < min_deg { min_deg } else { if raw > max_deg { max_deg } else { raw } }
+}
+
 #[cfg(test)]
 #[test]
 #[allow(unused_unsafe, unused_parens)]
@@ -156,5 +179,23 @@ fn test_guide_and_tgi_bounds() {
     let gx_hi = tgi_gaze_norm_x(3.0_f64);
     let gy_lo = tgi_gaze_norm_y(2.0_f64);
     let gy_hi = tgi_gaze_norm_y((-(1.0_f64)));
+}
+
+#[cfg(test)]
+#[test]
+#[allow(unused_unsafe, unused_parens)]
+fn test_presence_keep_awake_states() {
+    let p_paused = presence_keep_awake(true, 0u64, 10u64, true);
+    let p_here = presence_keep_awake(true, 99u64, 10u64, false);
+    let p_grace = presence_keep_awake(false, 5u64, 10u64, false);
+    let p_away = presence_keep_awake(false, 10u64, 10u64, false);
+}
+
+#[cfg(test)]
+#[test]
+#[allow(unused_unsafe, unused_parens)]
+fn test_tgi_extended_axis_bounds() {
+    let lo = tgi_extended_axis((-(180.0_f64)), (-(1.0_f64)), 2.0_f64, 1.0_f64, 0.85_f64, 30.0_f64, (-(40.0_f64)), 70.0_f64);
+    let hi = tgi_extended_axis(180.0_f64, 1.0_f64, 2.0_f64, 1.0_f64, 0.85_f64, 30.0_f64, (-(40.0_f64)), 70.0_f64);
 }
 

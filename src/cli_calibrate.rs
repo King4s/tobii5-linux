@@ -415,3 +415,101 @@ pub fn cmd_calibrate(pid: Option<u16>, serial: Option<&str>, args: CalibrateArgs
     client.close()?;
     Ok(())
 }
+
+#[derive(Subcommand, Debug)]
+pub enum PowerAction {
+    /// Pause tracking and IR emitters (opcode 3100 = 1).
+    Pause,
+    /// Resume tracking and IR emitters (opcode 3100 = 0).
+    Resume,
+    /// Activate tracker power-save mode (opcode 3000).
+    Sleep,
+    /// Deactivate tracker power-save mode (opcode 3010).
+    Wake,
+    /// Read or set low-blink IR mode (opcodes 1920 / 1930): get | on | off.
+    Lowblink {
+        #[arg(default_value = "get")]
+        state: String,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ConfigAction {
+    /// Print the default config.toml path.
+    Path,
+    /// Write a commented default config.toml template.
+    Init {
+        /// Overwrite an existing config.toml file.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Show parsed settings from config.toml.
+    Show,
+}
+
+pub fn cmd_power(pid: Option<u16>, serial: Option<&str>, action: PowerAction) -> Result<()> {
+    let mut client = TobiiClient::connect(pid, serial)?;
+    match action {
+        PowerAction::Pause => {
+            client.pause_device()?;
+            println!("Tracker paused (IR emitters off).");
+        }
+        PowerAction::Resume => {
+            client.resume_device()?;
+            println!("Tracker resumed.");
+        }
+        PowerAction::Sleep => {
+            client.power_save_activate()?;
+            println!("Power-save mode activated.");
+        }
+        PowerAction::Wake => {
+            client.power_save_deactivate()?;
+            println!("Power-save mode deactivated.");
+        }
+        PowerAction::Lowblink { state } => match state.trim().to_ascii_lowercase().as_str() {
+            "get" => {
+                let on = client.get_lowblink_mode()?;
+                println!("Low-blink mode: {}", if on { "on" } else { "off" });
+            }
+            "on" | "1" | "true" => {
+                client.set_lowblink_mode(true)?;
+                println!("Low-blink mode set to on.");
+            }
+            "off" | "0" | "false" => {
+                client.set_lowblink_mode(false)?;
+                println!("Low-blink mode set to off.");
+            }
+            other => anyhow::bail!("invalid lowblink state '{other}' (expected: get, on, off)"),
+        },
+    }
+    client.close()?;
+    Ok(())
+}
+
+pub fn cmd_config(action: ConfigAction) -> Result<()> {
+    let path = tobii5_linux::config::default_config_path();
+    match action {
+        ConfigAction::Path => println!("{}", path.display()),
+        ConfigAction::Init { force } => {
+            if path.exists() && !force {
+                anyhow::bail!("{} already exists (pass --force to overwrite)", path.display());
+            }
+            tobii5_linux::config::write_default_config(&path)?;
+            println!("Wrote default config to {}", path.display());
+        }
+        ConfigAction::Show => {
+            if path.exists() {
+                print!("{}", std::fs::read_to_string(&path)?);
+            } else {
+                println!("No config file at {} (run `tobii5d config init`).", path.display());
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn cmd_ctl(addr: std::net::SocketAddr, command: &str) -> Result<()> {
+    let resp = tobii5_linux::config::send_ctl_command(addr, command)?;
+    println!("{resp}");
+    Ok(())
+}

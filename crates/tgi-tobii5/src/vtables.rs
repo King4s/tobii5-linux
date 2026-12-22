@@ -267,7 +267,11 @@ extern "C" fn ev_update_adv(_: *mut c_void, s: *const ExtendedViewAdvancedSettin
     if s.is_null() {
         return false;
     }
-    STATE.lock().unwrap_or_else(|e| e.into_inner()).adv_settings = unsafe { *s };
+    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    st.adv_settings = unsafe { *s };
+    st.use_game_sliders = true;
+    st.use_adv_settings = true;
+    st.has_smooth = false;
     true
 }
 extern "C" fn ev_reset_default_pose(_: *mut c_void) {
@@ -295,7 +299,10 @@ extern "C" fn ev_update_simple(_: *mut c_void, s: *const ExtendedViewSimpleSetti
     if s.is_null() {
         return false;
     }
-    STATE.lock().unwrap_or_else(|e| e.into_inner()).simple_settings = unsafe { *s };
+    let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    st.simple_settings = unsafe { *s };
+    st.use_game_sliders = true;
+    st.has_smooth = false;
     true
 }
 extern "C" fn ev_get_adv(

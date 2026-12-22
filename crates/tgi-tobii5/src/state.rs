@@ -37,6 +37,12 @@ pub struct TgiState {
     pub resp_filter: ResponsiveFilterSettings,
     pub tracker_info: TrackerInfo,
     pub auto_unsubscribe: bool,
+    pub use_game_sliders: bool,
+    pub use_adv_settings: bool,
+    smooth_yaw: f64,
+    smooth_pitch: f64,
+    smooth_roll: f64,
+    pub has_smooth: bool,
 }
 
 pub static STATE: Mutex<TgiState> = Mutex::new(TgiState {
@@ -149,6 +155,12 @@ pub static STATE: Mutex<TgiState> = Mutex::new(TgiState {
         reserved: [0; 4],
     },
     auto_unsubscribe: false,
+    use_game_sliders: false,
+    use_adv_settings: false,
+    smooth_yaw: 0.0,
+    smooth_pitch: 0.0,
+    smooth_roll: 0.0,
+    has_smooth: false,
 });
 
 impl TgiState {
@@ -184,7 +196,7 @@ impl TgiState {
     }
 
     pub fn poll_bridge(&mut self) {
-        let Some(sock) = &self.socket else {
+        let Some(sock) = self.socket.take() else {
             return;
         };
         let mut buf = [0u8; 256];
@@ -235,7 +247,86 @@ impl TgiState {
                     z: f(13),
                 },
             };
+            self.update_smoothed_ext();
         }
+        self.socket = Some(sock);
+    }
+
+    fn compute_target_ext_rotation(&self) -> (f64, f64, f64) {
+        let s = &self.simple_settings;
+        let a = &self.adv_settings;
+        let max_yaw = f64::from(s.max_yaw_angle_degrees.abs().max(1.0));
+        let min_pitch = -f64::from(s.max_pitch_down_angle_degrees.abs());
+        let max_pitch = f64::from(s.max_pitch_up_angle_degrees.abs());
+        let dz = tobii5_verified::clamp_f64(f64::from(s.center_dead_zone_size), 0.0, 0.99);
+        let gx = tobii5_verified::deadzone_scale(f64::from(self.gaze.x), dz, 1.0);
+        let gy = tobii5_verified::deadzone_scale(f64::from(self.gaze.y), dz, 1.0);
+
+        let (h_yaw_s, h_pitch_s, h_roll_s, g_sens, ratio) = if self.use_adv_settings {
+            (
+                f64::from(a.head_sensitivity_yaw),
+                f64::from(a.head_sensitivity_pitch),
+                f64::from(a.head_sensitivity_roll),
+                f64::from(a.gaze_view_sensitivity),
+                f64::from(a.gaze_head_ratio),
+            )
+        } else {
+            (
+                f64::from(s.head_sensitivity),
+                f64::from(s.head_sensitivity),
+                f64::from(s.head_sensitivity),
+                f64::from(s.gaze_sensitivity),
+                f64::from(s.gaze_head_ratio),
+            )
+        };
+
+        let hyaw = tobii5_verified::apply_center_offset(
+            f64::from(self.head_pose.rotation.yaw_degrees),
+            f64::from(self.ext_center.rotation.yaw_degrees),
+        );
+        let hpitch = tobii5_verified::apply_center_offset(
+            f64::from(self.head_pose.rotation.pitch_degrees),
+            f64::from(self.ext_center.rotation.pitch_degrees),
+        );
+        let hroll = tobii5_verified::apply_center_offset(
+            f64::from(self.head_pose.rotation.roll_degrees),
+            f64::from(self.ext_center.rotation.roll_degrees),
+        );
+
+        let yaw = tobii5_verified::tgi_extended_axis(
+            hyaw, gx, h_yaw_s, g_sens, ratio, max_yaw * 0.5, -max_yaw, max_yaw,
+        );
+        let pitch = tobii5_verified::tgi_extended_axis(
+            hpitch,
+            gy,
+            h_pitch_s,
+            g_sens,
+            ratio,
+            max_pitch.max(-min_pitch) * 0.5,
+            min_pitch,
+            max_pitch,
+        );
+        let roll = hroll * h_roll_s;
+        (yaw, pitch, roll)
+    }
+
+    fn update_smoothed_ext(&mut self) {
+        let (ty, tp, tr) = self.compute_target_ext_rotation();
+        if !self.has_smooth {
+            self.smooth_yaw = ty;
+            self.smooth_pitch = tp;
+            self.smooth_roll = tr;
+            self.has_smooth = true;
+            return;
+        }
+        let factor = if self.use_adv_settings {
+            tobii5_verified::clamp_f64(f64::from(self.adv_settings.head_smoothing_factor), 0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.smooth_yaw = tobii5_verified::tgi_smooth_step(self.smooth_yaw, ty, factor);
+        self.smooth_pitch = tobii5_verified::tgi_smooth_step(self.smooth_pitch, tp, factor);
+        self.smooth_roll = tobii5_verified::tgi_smooth_step(self.smooth_roll, tr, factor);
     }
 
     pub fn extended_view_transformation(&self) -> Transformation {
@@ -250,15 +341,29 @@ impl TgiState {
         let off = |raw: f32, ctr: f32| -> f64 {
             tobii5_verified::apply_center_offset(f64::from(raw), f64::from(ctr))
         };
-        let yaw = off(self.ext_raw.rotation.yaw_degrees, self.ext_center.rotation.yaw_degrees) * sens;
-        let pitch_raw =
-            off(self.ext_raw.rotation.pitch_degrees, self.ext_center.rotation.pitch_degrees) * sens;
-        let pitch = tobii5_verified::clamp_f64(pitch_raw, min_pitch, max_pitch);
-        let roll =
-            off(self.ext_raw.rotation.roll_degrees, self.ext_center.rotation.roll_degrees) * sens;
+        let (yaw, pitch, roll) = if self.use_game_sliders {
+            if self.has_smooth {
+                (self.smooth_yaw, self.smooth_pitch, self.smooth_roll)
+            } else {
+                self.compute_target_ext_rotation()
+            }
+        } else {
+            let y = tobii5_verified::clamp_f64(
+                off(self.ext_raw.rotation.yaw_degrees, self.ext_center.rotation.yaw_degrees) * sens,
+                -max_yaw,
+                max_yaw,
+            );
+            let p = tobii5_verified::clamp_f64(
+                off(self.ext_raw.rotation.pitch_degrees, self.ext_center.rotation.pitch_degrees) * sens,
+                min_pitch,
+                max_pitch,
+            );
+            let r = off(self.ext_raw.rotation.roll_degrees, self.ext_center.rotation.roll_degrees) * sens;
+            (y, p, r)
+        };
         Transformation {
             rotation: Rotation {
-                yaw_degrees: tobii5_verified::clamp_f64(yaw, -max_yaw, max_yaw) as f32,
+                yaw_degrees: yaw as f32,
                 pitch_degrees: pitch as f32,
                 roll_degrees: roll as f32,
             },
@@ -271,7 +376,15 @@ impl TgiState {
     }
 
     pub fn reset_default_head_pose(&mut self) {
-        self.ext_center = self.ext_raw;
+        self.ext_center = if self.use_game_sliders {
+            Transformation {
+                rotation: self.head_pose.rotation,
+                position: self.ext_raw.position,
+            }
+        } else {
+            self.ext_raw
+        };
+        self.has_smooth = false;
         self.ext_pause_after_recenter = false;
     }
 }

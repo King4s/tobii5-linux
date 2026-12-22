@@ -26,6 +26,29 @@ jobs:
         run: cargo build --release -p linuxtrack-tobii5
       - name: Verify liblinuxtrack.so.0 SONAME
         run: readelf -d target/release/liblinuxtrack_tobii5.so | grep -q 'SONAME.*\[liblinuxtrack.so.0\]'
+      - name: Validate Python tools and installer script
+        run: |
+          python3 -m py_compile tools/tobii5-calibrate.py tools/tobii5-win-awake.py
+          bash -n linux/install.sh
+      - name: Smoke-test liblinuxtrack.so.0 via ctypes dlopen
+        run: |
+          TOBII5_BRIDGE_ADDR=127.0.0.1:14244 python3 -c "
+          import ctypes, socket, struct, time
+          lib = ctypes.CDLL('./target/release/liblinuxtrack_tobii5.so')
+          assert lib.linuxtrack_init(None) == 0
+          sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+          pkt = b'TB5B' + struct.pack('<Iq14f', 7, 1000, 0.5, 0.5, 12.0, -4.0, 610.0, 6.5, -2.0, 1.25, 15.5, -3.5, 1.25, 12.0, -4.0, 610.0) + b'\x00' * 24
+          sock.sendto(pkt, ('127.0.0.1', 14244))
+          time.sleep(0.05)
+          h, p, r, x, y, z, c = ctypes.c_float(), ctypes.c_float(), ctypes.c_float(), ctypes.c_float(), ctypes.c_float(), ctypes.c_float(), ctypes.c_uint()
+          lib.linuxtrack_get_pose(ctypes.byref(h), ctypes.byref(p), ctypes.byref(r), ctypes.byref(x), ctypes.byref(y), ctypes.byref(z), ctypes.byref(c))
+          assert abs(h.value - 15.5) < 0.01 and c.value >= 1, (h.value, c.value)
+          assert lib.linuxtrack_recenter() == 0
+          lib.linuxtrack_get_pose(ctypes.byref(h), ctypes.byref(p), ctypes.byref(r), ctypes.byref(x), ctypes.byref(y), ctypes.byref(z), ctypes.byref(c))
+          assert abs(h.value) < 0.01 and abs(z.value) < 0.01
+          assert lib.linuxtrack_shutdown() == 0
+          print('SO SMOKE TEST OK')
+          "
 
   windows:
     runs-on: windows-latest
@@ -38,5 +61,25 @@ jobs:
         run: cargo test --workspace
       - name: Run clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Build tobii5d.exe
+        run: cargo build --release -p tobii5-linux
       - name: Build tobii_gameintegration_x64.dll
         run: cargo build --release -p tobii_gameintegration_x64
+      - name: Smoke-test tobii_gameintegration_x64.dll via ctypes
+        shell: pwsh
+        run: |
+          $env:TOBII5_BRIDGE_ADDR = "127.0.0.1:14243"
+          python -c "
+          import ctypes, socket, struct, time
+          dll = ctypes.CDLL(r'.\target\release\tobii_gameintegration_x64.dll')
+          api = dll.GetApi(b'ETS2', 7, 3, 0, 0, None)
+          assert api != 0
+          sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+          pkt = b'TB5B' + struct.pack('<Iq14f', 7, 1000, 0.75, 0.25, 12.0, -4.0, 610.0, 6.5, -2.0, 1.25, 15.5, -3.5, 1.25, 12.0, -4.0, 610.0) + b'\x00' * 24
+          sock.sendto(pkt, ('127.0.0.1', 14243))
+          time.sleep(0.05)
+          dll.Update()
+          assert dll.IsConnected()
+          dll.Shutdown()
+          print('DLL SMOKE TEST OK')
+          "
