@@ -101,7 +101,7 @@ fn parse_tb5b_ext_pose(buf: &[u8]) -> Option<PoseValues> {
         return None;
     }
     let f = |i: usize| -> f32 {
-        let off = 16 + i * 4;
+        let off = tobii5_verified::tb5b_field_offset(i);
         f32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]])
     };
     Some(PoseValues {
@@ -133,13 +133,16 @@ impl BridgeState {
     }
 
     fn centered(&self) -> PoseValues {
+        let off = |raw: f32, ctr: f32| -> f32 {
+            tobii5_verified::apply_center_offset(f64::from(raw), f64::from(ctr)) as f32
+        };
         PoseValues {
-            yaw: self.raw.yaw - self.center.yaw,
-            pitch: self.raw.pitch - self.center.pitch,
-            roll: self.raw.roll - self.center.roll,
-            tx: self.raw.tx - self.center.tx,
-            ty: self.raw.ty - self.center.ty,
-            tz: self.raw.tz - self.center.tz,
+            yaw: off(self.raw.yaw, self.center.yaw),
+            pitch: off(self.raw.pitch, self.center.pitch),
+            roll: off(self.raw.roll, self.center.roll),
+            tx: off(self.raw.tx, self.center.tx),
+            ty: off(self.raw.ty, self.center.ty),
+            tz: off(self.raw.tz, self.center.tz),
         }
     }
 }

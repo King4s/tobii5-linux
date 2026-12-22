@@ -7,7 +7,7 @@ This project is organized into **two parts**:
 1. **Part 1 — General Tobii Eye Tracker 5 Support on Linux (`tobii5d`)**
    - Pure-Rust user-space USB driver using [`nusb`](https://crates.io/crates/nusb) (no `libusb` C dependency; talks directly to Linux `usbdevfs`).
    - udev rules, optional `systemd` user service, and complete protocol documentation ([docs/PROTOCOL.md](docs/PROTOCOL.md)).
-   - Formally verified core math kernels in [fang/tobii5_core.fg](fang/tobii5_core.fg) (`33/33` VCs proved, SHA-256 certificate in [fang/tobii5_core.cert.json](fang/tobii5_core.cert.json)).
+   - Formally verified core math kernels in [fang/tobii5_core.fg](fang/tobii5_core.fg) (`48/48` VCs proved, SHA-256 certificate in [fang/tobii5_core.cert.json](fang/tobii5_core.cert.json)), shared across `tobii5d` and both shims via `crates/tobii5-verified`.
    - General-purpose outputs for **any Linux app or game**: NDJSON stdout (`--json`), UNIX domain socket (`--unix-socket`), OpenTrack UDP (`127.0.0.1:4242`), and the open **96-byte little-endian `TB5B` UDP bridge** (`127.0.0.1:4243`).
 
 2. **Part 2 — Euro Truck Simulator 2 (ETS2) & American Truck Simulator (ATS) Support**
@@ -190,9 +190,10 @@ Select **UDP over network (port 4242)** as Input in OpenTrack.
 | `src/` | **Part 1:** `tobii5d` daemon (`probe`, `info`, `display`, `calibrate`, `profile`, `stream`), USB/SCP/TTP/auth, stream parser, outputs, and `TB5B` bridge protocol |
 | `src/calibration.rs`, `src/cli_calibrate.rs` | **Part 1:** Display setup (`1440`/`1480`), eye calibration (`1010`–`1120`), profile storage (`~/.config/tobii5/profiles/`), and `--json-rpc` bridge |
 | `tools/tobii5-calibrate.py` | **Part 1:** Fullscreen Linux GUI wizard (eye positioning, moving lines display setup, calibration, gaze verification; stdlib + `tkinter`) |
-| `src/verified.rs` | Fang-verified (`fang/tobii5_core.fg`, `33/33` VCs proved) pure-Rust kernels for chunking, TTP length, fixed-point conversion, deadzone, blending, One-Euro filter, centering, and ring indexing |
-| `crates/linuxtrack-tobii5/` | **Part 2:** zero-dependency drop-in `liblinuxtrack.so.0` C-ABI shim for native Linux ETS2/ATS & LinuxTrack games |
-| `crates/tgi-tobii5/` | **Part 2:** zero-dependency drop-in `tobii_gameintegration_x64.dll` shim with MSVC x64 C++ vtables for Proton/Windows ETS2/ATS |
+| `crates/tobii5-verified/` | Shared zero-dependency Fang-verified (`fang/tobii5_core.fg`, `48/48` VCs proved) kernels for chunking, TTP length, fixed-point conversion, deadzone, blending, One-Euro filter, centering, ring indexing, display/guide geometry, `TB5B` offsets, and gaze normalization |
+| `src/verified.rs` | Re-export shim pointing to `tobii5_verified::*` |
+| `crates/linuxtrack-tobii5/` | **Part 2:** drop-in `liblinuxtrack.so.0` C-ABI shim for native Linux ETS2/ATS & LinuxTrack games (uses `tobii5-verified`) |
+| `crates/tgi-tobii5/` | **Part 2:** drop-in `tobii_gameintegration_x64.dll` shim with MSVC x64 C++ vtables for Proton/Windows ETS2/ATS (uses `tobii5-verified`) |
 | `linux/` | udev rules (`99-tobii-eyetracker5.rules`) and `systemd` user service (`tobii5d.service`) |
 | `docs/PROTOCOL.md` | Full SCP control, USB bulk framing, TTP/TLV, HMAC-MD5 PPU unlock, and live-verified `0x0500` stream schema |
 | `docs/ETS2_ATS.md` | Detailed ETS2 & ATS installation and troubleshooting guide |

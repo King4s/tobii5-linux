@@ -108,6 +108,83 @@ pub fn ring_next_4(idx: usize) -> usize
     if idx + 1 == 4 { 0 } else { idx + 1 }
 }
 
+#[total]
+pub fn guide_span_valid(left_norm: f64, right_norm: f64) -> bool {
+    let span = right_norm - left_norm;
+    span > 0.01 && span <= 1.0
+}
+
+#[total]
+pub fn guide_display_width_mm(left_norm: f64, right_norm: f64, guide_width_mm: f64) -> f64
+    requires { (right_norm - left_norm) > 0.01 && guide_width_mm > 0.0 }
+{
+    let span = right_norm - left_norm;
+    if span > 0.0 {
+        guide_width_mm / span
+    } else {
+        guide_width_mm
+    }
+}
+
+#[total]
+pub fn guide_display_height_mm(width_mm: f64, aspect_w: f64, aspect_h: f64) -> f64
+    requires { width_mm > 0.0 && aspect_w > 0.0 && aspect_h > 0.0 }
+{
+    width_mm * (aspect_h / aspect_w)
+}
+
+#[total]
+pub fn guide_offset_x_mm(left_norm: f64, right_norm: f64, width_mm: f64) -> f64
+    requires { width_mm > 0.0 }
+{
+    (((left_norm + right_norm) * 0.5) - 0.5) * width_mm
+}
+
+#[total]
+pub fn display_corner_x(half_w: f64, offset_x: f64, is_right: bool) -> f64 {
+    if is_right {
+        half_w + offset_x
+    } else {
+        (0.0 - half_w) + offset_x
+    }
+}
+
+#[total]
+pub fn tb5b_field_offset(field_idx: usize) -> usize
+    requires { field_idx < 20 }
+    ensures { result >= 16 && result + 4 <= 96 }
+{
+    16 + field_idx * 4
+}
+
+#[total]
+pub fn tgi_gaze_norm_x(gx: f64) -> f64
+    ensures { result >= -1.0 && result <= 1.0 }
+{
+    let v = (gx * 2.0) - 1.0;
+    if v < -1.0 {
+        -1.0
+    } else if v > 1.0 {
+        1.0
+    } else {
+        v
+    }
+}
+
+#[total]
+pub fn tgi_gaze_norm_y(gy: f64) -> f64
+    ensures { result >= -1.0 && result <= 1.0 }
+{
+    let v = 1.0 - (gy * 2.0);
+    if v < -1.0 {
+        -1.0
+    } else if v > 1.0 {
+        1.0
+    } else {
+        v
+    }
+}
+
 #[test]
 fn test_scp_chunk_len_bounds() {
     let c1 = scp_chunk_len(1);
@@ -135,4 +212,25 @@ fn test_ring_next_4_bounds() {
     let r2 = ring_next_4(2);
     let r3 = ring_next_4(3);
     assert { r0 < 4 && r1 < 4 && r2 < 4 && r3 < 4 };
+}
+
+#[test]
+fn test_tb5b_field_offset_bounds() {
+    let o0 = tb5b_field_offset(0);
+    let o8 = tb5b_field_offset(8);
+    let o13 = tb5b_field_offset(13);
+    let o19 = tb5b_field_offset(19);
+    assert { o0 >= 16 && o0 + 4 <= 96 && o8 >= 16 && o8 + 4 <= 96 };
+    assert { o13 >= 16 && o13 + 4 <= 96 && o19 >= 16 && o19 + 4 <= 96 };
+}
+
+#[test]
+fn test_guide_and_tgi_bounds() {
+    let gx_lo = tgi_gaze_norm_x(-2.0);
+    let gx_mid = tgi_gaze_norm_x(0.5);
+    let gx_hi = tgi_gaze_norm_x(3.0);
+    let gy_lo = tgi_gaze_norm_y(2.0);
+    let gy_hi = tgi_gaze_norm_y(-1.0);
+    assert { gx_lo >= -1.0 && gx_lo <= 1.0 && gx_mid >= -1.0 && gx_mid <= 1.0 && gx_hi >= -1.0 && gx_hi <= 1.0 };
+    assert { gy_lo >= -1.0 && gy_lo <= 1.0 && gy_hi >= -1.0 && gy_hi <= 1.0 };
 }

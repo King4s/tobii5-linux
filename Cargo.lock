@@ -279,6 +279,9 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 [[package]]
 name = "linuxtrack-tobii5"
 version = "0.2.0"
+dependencies = [
+ "tobii5-verified",
+]
 
 [[package]]
 name = "log"
@@ -561,13 +564,21 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "tobii5-verified",
  "tracing",
  "tracing-subscriber",
 ]
 
 [[package]]
+name = "tobii5-verified"
+version = "0.2.0"
+
+[[package]]
 name = "tobii_gameintegration_x64"
 version = "0.2.0"
+dependencies = [
+ "tobii5-verified",
+]
 
 [[package]]
 name = "tokio"

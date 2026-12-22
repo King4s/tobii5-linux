@@ -195,7 +195,7 @@ impl TgiState {
             let flags = u32::from_le_bytes([buf[4], buf[5], buf[6], buf[7]]);
             let ts = i64::from_le_bytes(buf[8..16].try_into().unwrap());
             let f = |i: usize| -> f32 {
-                let off = 16 + i * 4;
+                let off = tobii5_verified::tb5b_field_offset(i);
                 f32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]])
             };
 
@@ -207,8 +207,8 @@ impl TgiState {
             // Tobii Game Integration uses [-1..+1] normalized gaze with center (0, 0), +Y up.
             self.gaze = GazePoint {
                 timestamp_us: ts,
-                x: (f(0) * 2.0 - 1.0).clamp(-1.0, 1.0),
-                y: (1.0 - f(1) * 2.0).clamp(-1.0, 1.0),
+                x: tobii5_verified::tgi_gaze_norm_x(f64::from(f(0))) as f32,
+                y: tobii5_verified::tgi_gaze_norm_y(f64::from(f(1))) as f32,
             };
             self.head_pose = HeadPose {
                 rotation: Rotation {
@@ -243,25 +243,29 @@ impl TgiState {
             return Transformation::default();
         }
         let s = &self.simple_settings;
-        let max_yaw = s.max_yaw_angle_degrees.max(1.0);
-        let yaw = (self.ext_raw.rotation.yaw_degrees - self.ext_center.rotation.yaw_degrees)
-            * s.head_sensitivity;
+        let max_yaw = f64::from(s.max_yaw_angle_degrees.abs().max(1.0));
+        let min_pitch = -f64::from(s.max_pitch_down_angle_degrees.abs());
+        let max_pitch = f64::from(s.max_pitch_up_angle_degrees.abs());
+        let sens = f64::from(s.head_sensitivity);
+        let off = |raw: f32, ctr: f32| -> f64 {
+            tobii5_verified::apply_center_offset(f64::from(raw), f64::from(ctr))
+        };
+        let yaw = off(self.ext_raw.rotation.yaw_degrees, self.ext_center.rotation.yaw_degrees) * sens;
         let pitch_raw =
-            (self.ext_raw.rotation.pitch_degrees - self.ext_center.rotation.pitch_degrees)
-                * s.head_sensitivity;
-        let pitch = pitch_raw.clamp(-s.max_pitch_down_angle_degrees, s.max_pitch_up_angle_degrees);
-        let roll = (self.ext_raw.rotation.roll_degrees - self.ext_center.rotation.roll_degrees)
-            * s.head_sensitivity;
+            off(self.ext_raw.rotation.pitch_degrees, self.ext_center.rotation.pitch_degrees) * sens;
+        let pitch = tobii5_verified::clamp_f64(pitch_raw, min_pitch, max_pitch);
+        let roll =
+            off(self.ext_raw.rotation.roll_degrees, self.ext_center.rotation.roll_degrees) * sens;
         Transformation {
             rotation: Rotation {
-                yaw_degrees: yaw.clamp(-max_yaw, max_yaw),
-                pitch_degrees: pitch,
-                roll_degrees: roll,
+                yaw_degrees: tobii5_verified::clamp_f64(yaw, -max_yaw, max_yaw) as f32,
+                pitch_degrees: pitch as f32,
+                roll_degrees: roll as f32,
             },
             position: Position {
-                x: self.ext_raw.position.x - self.ext_center.position.x,
-                y: self.ext_raw.position.y - self.ext_center.position.y,
-                z: self.ext_raw.position.z - self.ext_center.position.z,
+                x: off(self.ext_raw.position.x, self.ext_center.position.x) as f32,
+                y: off(self.ext_raw.position.y, self.ext_center.position.y) as f32,
+                z: off(self.ext_raw.position.z, self.ext_center.position.z) as f32,
             },
         }
     }

@@ -179,17 +179,17 @@ pub fn calculate_display_area(
     let dz = -height_mm * rad.sin();
     DisplayArea {
         top_left: Vec3 {
-            x: -half_w + offset_x_mm,
+            x: crate::verified::display_corner_x(half_w, offset_x_mm, false),
             y: bottom_offset_mm + dy,
             z: dz,
         },
         top_right: Vec3 {
-            x: half_w + offset_x_mm,
+            x: crate::verified::display_corner_x(half_w, offset_x_mm, true),
             y: bottom_offset_mm + dy,
             z: dz,
         },
         bottom_left: Vec3 {
-            x: -half_w + offset_x_mm,
+            x: crate::verified::display_corner_x(half_w, offset_x_mm, false),
             y: bottom_offset_mm,
             z: 0.0,
         },
@@ -208,7 +208,10 @@ pub fn calculate_display_from_guides(
     tilt_deg: f64,
 ) -> Result<(f64, f64, f64, DisplayArea)> {
     let span = right_norm - left_norm;
-    if !span.is_finite() || span <= 0.01 || span > 1.0 {
+    if !left_norm.is_finite()
+        || !right_norm.is_finite()
+        || !crate::verified::guide_span_valid(left_norm, right_norm)
+    {
         return Err(DriverError::Protocol(format!(
             "invalid alignment guide span {span:.4} (expected 0.01..=1.0)"
         )));
@@ -218,9 +221,9 @@ pub fn calculate_display_from_guides(
             "aspect ratio and guide width must be positive".into(),
         ));
     }
-    let width_mm = guide_width_mm / span;
-    let height_mm = width_mm * (aspect_h / aspect_w);
-    let offset_x_mm = ((left_norm + right_norm) * 0.5 - 0.5) * width_mm;
+    let width_mm = crate::verified::guide_display_width_mm(left_norm, right_norm, guide_width_mm);
+    let height_mm = crate::verified::guide_display_height_mm(width_mm, aspect_w, aspect_h);
+    let offset_x_mm = crate::verified::guide_offset_x_mm(left_norm, right_norm, width_mm);
     let area = calculate_display_area(width_mm, height_mm, offset_x_mm, bottom_offset_mm, tilt_deg);
     Ok((width_mm, height_mm, offset_x_mm, area))
 }

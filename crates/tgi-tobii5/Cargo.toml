@@ -9,3 +9,6 @@ repository = "https://github.com/King4s/tobii5-linux"
 [lib]
 name = "tobii_gameintegration_x64"
 crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tobii5-verified = { path = "../tobii5-verified" }
