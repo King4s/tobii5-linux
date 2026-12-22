@@ -1,6 +1,6 @@
 [package]
 name = "tobii_gameintegration_x64"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Drop-in tobii_gameintegration_x64.dll shim for Proton/Windows ETS2/ATS and Tobii Game Integration games backed by tobii5d"

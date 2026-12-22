@@ -278,7 +278,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "linuxtrack-tobii5"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "tobii5-verified",
 ]
@@ -555,7 +555,7 @@ dependencies = [
 
 [[package]]
 name = "tobii5-linux"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -571,11 +571,11 @@ dependencies = [
 
 [[package]]
 name = "tobii5-verified"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "tobii_gameintegration_x64"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "tobii5-verified",
 ]

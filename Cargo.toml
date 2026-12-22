@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "tobii5-linux"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Open-source user-space Linux USB driver for Tobii Eye Tracker 5 (IS5) with ETS2/ATS integration"
